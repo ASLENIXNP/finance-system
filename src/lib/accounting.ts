@@ -289,7 +289,7 @@ export const STANDARD_CHART_OF_ACCOUNTS: AccountItem[] = [
   { code: '5010', name: 'Staff Salaries & Wages', type: 'Expense', subType: 'Payroll Expense', normalBalance: 'Debit', description: 'Employee fixed compensation & allowances' },
   { code: '5020', name: 'Office Rent Expense', type: 'Expense', subType: 'Administrative Expense', normalBalance: 'Debit', description: 'Monthly office premises rental' },
   { code: '5030', name: 'Utilities & Internet Expense', type: 'Expense', subType: 'Administrative Expense', normalBalance: 'Debit', description: 'Electricity, fiber internet, water' },
-  { code: '5040', name: 'Cloud & Infrastructure Hosting', type: 'Expense', subType: 'Direct Expense', normalBalance: 'Debit', description: 'AWS, Vercel, Supabase, domain renewals' },
+  { code: '5040', name: 'Cloud & Infrastructure Hosting', type: 'Expense', subType: 'Direct Expense', normalBalance: 'Debit', description: 'AWS, Vercel, localDb, domain renewals' },
   { code: '5050', name: 'Office Refreshments & Tea', type: 'Expense', subType: 'Administrative Expense', normalBalance: 'Debit', description: 'Snacks, tea, coffee, kitchen supplies' },
   { code: '5060', name: 'Professional & Legal Fees', type: 'Expense', subType: 'Administrative Expense', normalBalance: 'Debit', description: 'Audit fees, legal compliance, accounting' },
   { code: '5070', name: 'Marketing & Advertising', type: 'Expense', subType: 'Selling Expense', normalBalance: 'Debit', description: 'Online ads, sponsorships, promotional assets' },

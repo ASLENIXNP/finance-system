@@ -11,7 +11,7 @@ import {
   ShieldCheck,
   CheckCircle2
 } from 'lucide-react';
-import { supabase } from '../lib/supabase';
+import { localDb } from '../lib/localDb';
 
 const SUPERADMIN_EMAIL = import.meta.env.VITE_SUPERADMIN_EMAIL || 'aslenixtech@gmail.com';
 const SUPERADMIN_PW = import.meta.env.VITE_SUPERADMIN_PASSWORD || 'aslenix@3212';
@@ -53,7 +53,7 @@ const Login = () => {
 
     const isSuperAdmin = isSuperAdminEmail && isSuperAdminPassword;
 
-    // Fast-path for Super Admin: instant access even if Supabase is offline or fails to fetch
+    // Fast-path for Super Admin: instant access even if localDb is offline or fails to fetch
     if (isSuperAdmin) {
       localStorage.setItem('demo_user', JSON.stringify({
         id: 'superadmin-master-id',
@@ -68,7 +68,7 @@ const Login = () => {
         const candidates = Array.from(new Set([inputPassword, 'aslenix@3212', 'aslenix3212']));
         for (const candidate of candidates) {
           try {
-            const { data, error: bgErr } = await supabase.auth.signInWithPassword({
+            const { data, error: bgErr } = await localDb.auth.signInWithPassword({
               email: 'aslenixtech@gmail.com',
               password: candidate,
             });
@@ -84,7 +84,7 @@ const Login = () => {
     }
 
     try {
-      const { data, error: authError } = await supabase.auth.signInWithPassword({
+      const { data, error: authError } = await localDb.auth.signInWithPassword({
         email: inputEmail,
         password: inputPassword,
       });
@@ -105,7 +105,7 @@ const Login = () => {
     } catch (err: any) {
       const msg = String(err?.message || '');
       if (msg.toLowerCase().includes('failed to fetch') || msg.toLowerCase().includes('network')) {
-        setError('Unable to connect to Supabase server. Please verify your internet connection or use the Super Admin credentials.');
+        setError('Unable to connect to localDb server. Please verify your internet connection or use the Super Admin credentials.');
       } else {
         setError(msg || 'Invalid email or password. Please try again.');
       }

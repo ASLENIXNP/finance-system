@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import ConfirmModal from '../components/ConfirmModal';
 import SlideToDelete from '../components/SlideToDelete';
-import { supabase } from '../lib/supabase';
+import { localDb } from '../lib/localDb';
 import { getTodayBsDate } from '../lib/nepaliDate';
 
 interface Product {
@@ -156,18 +156,20 @@ const Products = () => {
   const fetchProducts = async () => {
     try {
       setLoading(true);
-      const { data, error } = await supabase
+      const { data, error } = await localDb
         .from('products')
         .select('*')
         .order('created_at', { ascending: false });
 
       if (!error && data && data.length > 0) {
-        const deletedIds = getDeletedProductIds();
-        const validServerProducts = data.filter((p: any) => 
-          !deletedIds.has(p.id) && !deletedIds.has(p.item_code)
-        );
-
         setProducts(prev => {
+          // This request can finish after a user deletes an item. Read the
+          // latest tombstones here, rather than the set from request start,
+          // so a late response cannot restore a deleted offering.
+          const deletedIds = getDeletedProductIds();
+          const validServerProducts = data.filter((p: any) =>
+            !deletedIds.has(p.id) && !deletedIds.has(p.item_code)
+          );
           const serverIds = new Set(validServerProducts.map((p: any) => p.id));
           const serverCodes = new Set(validServerProducts.map((p: any) => p.item_code));
           const localOnly = prev.filter(p => 
@@ -200,7 +202,7 @@ const Products = () => {
         saveProducts(updated);
 
         try {
-          await supabase
+          await localDb
             .from('products')
             .update({
               name: formData.name,
@@ -229,7 +231,7 @@ const Products = () => {
         saveProducts([newProduct, ...products]);
 
         try {
-          const { data: insertedData, error: insertErr } = await supabase.from('products').insert([
+          const { data: insertedData, error: insertErr } = await localDb.from('products').insert([
             {
               item_code: newCode,
               ...formData
@@ -237,7 +239,7 @@ const Products = () => {
           ]).select();
 
           if (insertErr) {
-            console.warn('Product Supabase insert blocked/failed:', insertErr.message);
+            console.warn('Product localDb insert blocked/failed:', insertErr.message);
           }
 
           if (insertedData?.[0]?.id) {
@@ -269,7 +271,7 @@ const Products = () => {
     saveProducts(updated);
 
     try {
-      await supabase
+      await localDb
         .from('products')
         .update({ is_active: !currentStatus })
         .eq('id', productId);
@@ -319,7 +321,7 @@ const Products = () => {
     setDeleteModalOpen(false);
 
     try {
-      await supabase
+      await localDb
         .from('products')
         .delete()
         .or(`id.eq.${productToDelete},item_code.eq.${target?.item_code || productToDelete}`);

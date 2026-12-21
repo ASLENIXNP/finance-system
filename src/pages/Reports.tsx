@@ -1,7 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { 
-  Printer, 
-  Download 
+  Printer, Download, FileBarChart2, Landmark, ReceiptText, ShieldCheck
 } from 'lucide-react';
 import { 
   formatNepaliDate 
@@ -125,6 +124,30 @@ export const Reports: React.FC = () => {
     };
   }, [activeInvoices, expenses]);
 
+  // These summaries deliberately use the same persisted records as the registers.
+  // They replace the former illustrative TDS and balance-sheet figures.
+  const tdsRows = useMemo(() => expenses
+    .filter((expense: any) => expense.tds_applicable || Number(expense.tds_amount) > 0)
+    .map((expense: any) => ({
+      section: expense.tds_section || 'TDS',
+      description: expense.vendor || expense.category || 'Expense payment',
+      rate: Number(expense.tds_rate) || 0,
+      gross: Math.max(0, (Number(expense.amount) || 0) - (Number(expense.vat_amount) || 0)),
+      amount: Number(expense.tds_amount) || 0,
+      deposited: Boolean(expense.tds_deposited),
+    })), [expenses]);
+
+  const balanceSheet = useMemo(() => {
+    const receivables = activeInvoices.reduce((sum: number, invoice: any) => sum + (Number(invoice.balance_due) || 0), 0);
+    const collected = activeInvoices.reduce((sum: number, invoice: any) => sum + (Number(invoice.amount_paid) || 0), 0);
+    const tdsPayable = tdsRows.filter((row) => !row.deposited).reduce((sum, row) => sum + row.amount, 0);
+    const liabilities = vatReturn.netVatPayable + tdsPayable;
+    // The app does not yet maintain a chart-of-accounts cash ledger. Display only
+    // balances that can be evidenced by current operational records.
+    const assets = collected + receivables + vatReturn.netVatCredit;
+    return { receivables, collected, tdsPayable, liabilities, assets };
+  }, [activeInvoices, tdsRows, vatReturn.netVatPayable, vatReturn.netVatCredit]);
+
   // Export current table to CSV
   const handleExportCurrentReportCSV = () => {
     const escapeCsv = (v: any) => `"${String(v || '').replace(/"/g, '""')}"`;
@@ -183,14 +206,15 @@ export const Reports: React.FC = () => {
   };
 
   return (
-    <div className="animate-in fade-in slide-in-from-bottom-4 duration-500 pb-20 space-y-6">
+    <div className="reports-workspace animate-in fade-in slide-in-from-bottom-4 duration-500 pb-20 space-y-6">
       
       {/* Header */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 no-print">
+      <div className="reports-hero flex flex-col lg:flex-row justify-between items-start lg:items-center gap-5 no-print">
         <div>
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900">Financial Reports & Nepal IRD Tax Registers</h1>
-            <span className="px-3 py-1 bg-gradient-to-r from-[#fff3ef] to-[#f0f4fe] text-slate-800 text-xs font-bold rounded-full border border-[#ffcfdc]/70">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="reports-hero-icon"><FileBarChart2 size={20} /></span>
+            <h1 className="text-2xl sm:text-[28px] font-black tracking-tight text-slate-900">Financial Reports & Nepal IRD Tax Registers</h1>
+            <span className="px-3 py-1 bg-gradient-to-r from-[#eef4ff] to-[#f6efff] text-indigo-900 text-[11px] font-extrabold rounded-full border border-indigo-100">
               IRD Annex 7, 8, 10
             </span>
           </div>
@@ -199,11 +223,11 @@ export const Reports: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex w-full sm:w-auto items-center gap-2.5">
           <button
             type="button"
             onClick={handleExportCurrentReportCSV}
-            className="flex items-center gap-2 px-4 py-2.5 bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-xl text-xs font-semibold shadow-xs cursor-pointer"
+            className="reports-secondary-action flex flex-1 sm:flex-none justify-center items-center gap-2 px-4 py-2.5 bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-xl text-xs font-bold cursor-pointer"
           >
             <Download size={14} className="text-slate-500" />
             <span>Export CSV</span>
@@ -211,7 +235,7 @@ export const Reports: React.FC = () => {
           <button
             type="button"
             onClick={() => window.print()}
-            className="btn-gradient flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold cursor-pointer"
+            className="reports-primary-action btn-gradient flex flex-1 sm:flex-none justify-center items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold cursor-pointer"
           >
             <Printer size={15} className="text-black" />
             <span>Print Report</span>
@@ -220,7 +244,7 @@ export const Reports: React.FC = () => {
       </div>
 
       {/* Report Selection Tabs Bar */}
-      <div className="bg-white p-1.5 rounded-2xl border border-slate-200/80 shadow-xs flex flex-wrap items-center gap-1.5 no-print">
+      <div className="reports-tabs bg-white p-2 rounded-2xl border border-slate-200/80 shadow-xs flex items-center gap-1.5 no-print">
         <button
           type="button"
           onClick={() => setActiveReport('vat_return')}
@@ -296,8 +320,8 @@ export const Reports: React.FC = () => {
       {/* 1. VAT 13% RETURN (ANNEX 10) */}
       {/* ========================================================================= */}
       {activeReport === 'vat_return' && (
-        <div className="bg-white p-6 sm:p-8 rounded-3xl border border-slate-200 shadow-xs space-y-6">
-          <div className="border-b border-slate-200 pb-4 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
+        <div className="report-statement vat-statement bg-white p-6 sm:p-8 rounded-3xl border border-slate-200 shadow-xs space-y-6">
+          <div className="statement-letterhead border-b border-slate-200 pb-5 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
             <div>
               <span className="text-[11px] font-bold uppercase tracking-wider text-purple-700">INLAND REVENUE DEPARTMENT (IRD) NEPAL</span>
               <h2 className="text-xl font-black text-slate-900">Value Added Tax (VAT) Return Summary — Annex 10 (अनुसूची १०)</h2>
@@ -314,7 +338,7 @@ export const Reports: React.FC = () => {
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {/* Sales (Output VAT) Box */}
-            <div className="p-5 rounded-2xl border border-slate-200 bg-slate-50/50 space-y-3">
+            <div className="vat-summary-card vat-output p-5 rounded-2xl border border-slate-200 bg-slate-50/50 space-y-3">
               <h3 className="text-sm font-bold text-slate-900 border-b border-slate-200 pb-2">
                 1. SALES & OUTPUT VAT (बिक्री तथा कर संकलन)
               </h3>
@@ -339,7 +363,7 @@ export const Reports: React.FC = () => {
             </div>
 
             {/* Purchases (Input VAT) Box */}
-            <div className="p-5 rounded-2xl border border-slate-200 bg-slate-50/50 space-y-3">
+            <div className="vat-summary-card vat-input p-5 rounded-2xl border border-slate-200 bg-slate-50/50 space-y-3">
               <h3 className="text-sm font-bold text-slate-900 border-b border-slate-200 pb-2">
                 2. PURCHASES & INPUT VAT CREDIT (खरिद तथा कर कट्टी)
               </h3>
@@ -365,7 +389,7 @@ export const Reports: React.FC = () => {
           </div>
 
           {/* Net Settlement Result */}
-          <div className="p-6 rounded-2xl border-2 border-slate-900 bg-slate-900 text-white flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+          <div className="vat-settlement p-6 rounded-2xl border-2 border-slate-900 bg-slate-900 text-white flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
             <div>
               <span className="text-xs uppercase tracking-wider text-slate-400 font-bold">NET VAT POSITION (D - H)</span>
               <h4 className="text-xl font-bold mt-0.5">
@@ -386,8 +410,8 @@ export const Reports: React.FC = () => {
       {/* 2. SALES REGISTER (ANNEX 8 / बिक्री खाता) */}
       {/* ========================================================================= */}
       {activeReport === 'vat_sales' && (
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-          <div className="p-5 border-b border-slate-200 bg-slate-50/70">
+        <div className="report-table-card bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+          <div className="report-table-header p-5 border-b border-slate-200 bg-slate-50/70">
             <span className="text-[11px] font-bold uppercase tracking-wider text-purple-700">IRD NEPAL TAX REGISTER</span>
             <h3 className="text-base font-bold text-slate-900">Sales Register (बिक्री खाता — अनुसूची ८)</h3>
             <p className="text-xs text-slate-500">Chronological record of tax invoices issued by {companySettings.company_name} (PAN: {companySettings.pan_number || companySettings.pan_vat_no}).</p>
@@ -445,8 +469,8 @@ export const Reports: React.FC = () => {
       {/* 3. PURCHASE REGISTER (ANNEX 7 / खरिद खाता) */}
       {/* ========================================================================= */}
       {activeReport === 'vat_purchase' && (
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-          <div className="p-5 border-b border-slate-200 bg-slate-50/70">
+        <div className="report-table-card bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+          <div className="report-table-header p-5 border-b border-slate-200 bg-slate-50/70">
             <span className="text-[11px] font-bold uppercase tracking-wider text-purple-700">IRD NEPAL TAX REGISTER</span>
             <h3 className="text-base font-bold text-slate-900">Purchase Register (खरिद खाता — अनुसूची ७)</h3>
             <p className="text-xs text-slate-500">Record of taxable & exempt expenses and eligible 13% input tax deduction under VAT Act.</p>
@@ -496,7 +520,7 @@ export const Reports: React.FC = () => {
       {/* 4. PROFIT & LOSS STATEMENT */}
       {/* ========================================================================= */}
       {activeReport === 'profit_loss' && (
-        <div className="bg-white p-6 sm:p-8 rounded-3xl border border-slate-200 shadow-xs space-y-6">
+        <div className="report-statement bg-white p-6 sm:p-8 rounded-3xl border border-slate-200 shadow-xs space-y-6">
           <div className="border-b border-slate-200 pb-4">
             <h2 className="text-xl font-black text-slate-900">Profit & Loss Statement (आय व्यय विवरण)</h2>
             <p className="text-xs text-slate-500 mt-0.5">
@@ -524,7 +548,7 @@ export const Reports: React.FC = () => {
                 <span className="text-rose-600">-{formatNPR(pnl.hostingExpense)}</span>
               </div>
               <div className="flex justify-between pl-4 text-slate-600">
-                <span>Cloud Infrastructure & Server Renewals (AWS/Supabase)</span>
+                <span>Cloud Infrastructure & Server Renewals (AWS/localDb)</span>
                 <span>{formatNPR(pnl.hostingExpense)}</span>
               </div>
             </div>
@@ -572,7 +596,7 @@ export const Reports: React.FC = () => {
       {/* 5. BALANCE SHEET */}
       {/* ========================================================================= */}
       {activeReport === 'balance_sheet' && (
-        <div className="bg-white p-6 sm:p-8 rounded-3xl border border-slate-200 shadow-xs space-y-6">
+        <div className="report-statement balance-statement bg-white p-6 sm:p-8 rounded-3xl border border-slate-200 shadow-xs space-y-6">
           <div className="border-b border-slate-200 pb-4">
             <h2 className="text-xl font-black text-slate-900">Statement of Financial Position (Balance Sheet / वासलात)</h2>
             <p className="text-xs text-slate-500 mt-0.5">
@@ -591,24 +615,24 @@ export const Reports: React.FC = () => {
                   <span>Current Assets</span>
                 </div>
                 <div className="flex justify-between pl-3 text-slate-600">
-                  <span>Cash in Hand:</span>
-                  <span>{formatNPR(50000)}</span>
+                  <span>Recorded Collections:</span>
+                  <span>{formatNPR(balanceSheet.collected)}</span>
                 </div>
                 <div className="flex justify-between pl-3 text-slate-600">
-                  <span>Global IME Bank Operating Account:</span>
-                  <span>{formatNPR(619500)}</span>
+                  <span>Net VAT Credit Carried Forward:</span>
+                  <span>{formatNPR(vatReturn.netVatCredit)}</span>
                 </div>
                 <div className="flex justify-between pl-3 text-slate-600">
                   <span>Accounts Receivable (Customer Due):</span>
-                  <span>{formatNPR(30850)}</span>
+                  <span>{formatNPR(balanceSheet.receivables)}</span>
                 </div>
                 <div className="flex justify-between pl-3 text-slate-600">
-                  <span>Input VAT Receivable:</span>
+                  <span>Eligible Input VAT Credit:</span>
                   <span>{formatNPR(vatReturn.inputVat)}</span>
                 </div>
                 <div className="pt-2 border-t border-slate-200 flex justify-between font-bold font-sans text-sm text-slate-950">
                   <span>TOTAL ASSETS:</span>
-                  <span className="font-mono text-base font-black text-blue-700">{formatNPR(700350 + vatReturn.inputVat)}</span>
+                  <span className="font-mono text-base font-black text-blue-700">{formatNPR(balanceSheet.assets + vatReturn.inputVat)}</span>
                 </div>
               </div>
             </div>
@@ -623,28 +647,24 @@ export const Reports: React.FC = () => {
                   <span>Current Liabilities</span>
                 </div>
                 <div className="flex justify-between pl-3 text-slate-600">
-                  <span>Output VAT Payable (13%):</span>
-                  <span>{formatNPR(vatReturn.outputVat)}</span>
+                  <span>Net VAT Payable (13%):</span>
+                  <span>{formatNPR(vatReturn.netVatPayable)}</span>
                 </div>
                 <div className="flex justify-between pl-3 text-slate-600">
                   <span>TDS Withholding Payable to IRD:</span>
-                  <span>{formatNPR(10500)}</span>
+                  <span>{formatNPR(balanceSheet.tdsPayable)}</span>
                 </div>
 
                 <div className="flex justify-between font-bold font-sans text-slate-800 pt-2 border-t border-slate-200">
                   <span>Shareholders Equity</span>
                 </div>
                 <div className="flex justify-between pl-3 text-slate-600">
-                  <span>Paid-in Capital:</span>
-                  <span>{formatNPR(500000)}</span>
-                </div>
-                <div className="flex justify-between pl-3 text-slate-600">
-                  <span>Retained Earnings (Net Profit):</span>
-                  <span>{formatNPR(170350)}</span>
+                  <span>Current-period Operating Result:</span>
+                  <span>{formatNPR(pnl.netProfit)}</span>
                 </div>
                 <div className="pt-2 border-t border-slate-200 flex justify-between font-bold font-sans text-sm text-slate-950">
                   <span>TOTAL LIABILITIES & EQUITY:</span>
-                  <span className="font-mono text-base font-black text-emerald-700">{formatNPR(500000 + 170350 + 10500 + vatReturn.outputVat)}</span>
+                  <span className="font-mono text-base font-black text-emerald-700">{formatNPR(balanceSheet.liabilities + pnl.netProfit)}</span>
                 </div>
               </div>
             </div>
@@ -656,8 +676,8 @@ export const Reports: React.FC = () => {
       {/* 6. TDS WITHHOLDING SUMMARY */}
       {/* ========================================================================= */}
       {activeReport === 'tds_summary' && (
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-          <div className="p-5 border-b border-slate-200 bg-slate-50/70">
+        <div className="report-table-card bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+          <div className="report-table-header p-5 border-b border-slate-200 bg-slate-50/70">
             <span className="text-[11px] font-bold uppercase tracking-wider text-purple-700">INCOME TAX ACT 2058 COMPLIANCE</span>
             <h3 className="text-base font-bold text-slate-900">Tax Deducted at Source (TDS) Withholding Summary (अग्रिम कर कट्टी)</h3>
             <p className="text-xs text-slate-500">Summary of withholding tax deducted under Nepal Income Tax Sections 87, 88, 89.</p>
@@ -676,30 +696,18 @@ export const Reports: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                <tr className="hover:bg-slate-50/50">
-                  <td className="py-3 px-4 font-mono font-bold text-slate-900">Sec 88</td>
-                  <td className="py-3 px-4 font-bold text-slate-900">House / Office Rent (Buddhanagar Properties)</td>
-                  <td className="py-3 px-3 text-center font-mono font-bold">10%</td>
-                  <td className="py-3 px-4 text-right font-mono">{formatNPR(105000)}</td>
-                  <td className="py-3 px-4 text-right font-mono font-bold text-rose-700">{formatNPR(10500)}</td>
-                  <td className="py-3 px-3 text-center">
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-amber-50 text-amber-700 border border-amber-200">
-                      Payable (To Deposit)
-                    </span>
-                  </td>
-                </tr>
-                <tr className="hover:bg-slate-50/50">
-                  <td className="py-3 px-4 font-mono font-bold text-slate-900">Sec 87</td>
-                  <td className="py-3 px-4 font-bold text-slate-900">Employment Remuneration & Social Security Tax</td>
-                  <td className="py-3 px-3 text-center font-mono font-bold">1%</td>
-                  <td className="py-3 px-4 text-right font-mono">{formatNPR(221000)}</td>
-                  <td className="py-3 px-4 text-right font-mono font-bold text-rose-700">{formatNPR(2210)}</td>
-                  <td className="py-3 px-3 text-center">
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-emerald-50 text-emerald-700 border border-emerald-200">
-                      Deposited
-                    </span>
-                  </td>
-                </tr>
+                {tdsRows.length === 0 ? (
+                  <tr><td colSpan={6} className="py-10 px-4 text-center text-slate-400">No TDS-applicable expense entries have been recorded.</td></tr>
+                ) : tdsRows.map((row, index) => (
+                  <tr key={`${row.section}-${index}`} className="hover:bg-slate-50/50">
+                    <td className="py-3 px-4 font-mono font-bold text-slate-900">{row.section}</td>
+                    <td className="py-3 px-4 font-bold text-slate-900">{row.description}</td>
+                    <td className="py-3 px-3 text-center font-mono font-bold">{row.rate}%</td>
+                    <td className="py-3 px-4 text-right font-mono">{formatNPR(row.gross)}</td>
+                    <td className="py-3 px-4 text-right font-mono font-bold text-rose-700">{formatNPR(row.amount)}</td>
+                    <td className="py-3 px-3 text-center"><span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase border ${row.deposited ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-amber-50 text-amber-700 border-amber-200'}`}>{row.deposited ? 'Deposited' : 'Payable (To Deposit)'}</span></td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>
@@ -710,8 +718,8 @@ export const Reports: React.FC = () => {
       {/* 7. CUSTOMER OUTSTANDING AGING */}
       {/* ========================================================================= */}
       {activeReport === 'customer_aging' && (
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-          <div className="p-5 border-b border-slate-200 bg-slate-50/70">
+        <div className="report-table-card bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+          <div className="report-table-header p-5 border-b border-slate-200 bg-slate-50/70">
             <h3 className="text-base font-bold text-slate-900">Accounts Receivable Aging & Customer Balances</h3>
             <p className="text-xs text-slate-500">Track outstanding receivables across payment aging brackets.</p>
           </div>

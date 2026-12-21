@@ -13,7 +13,7 @@ import {
   Scale, 
   X
 } from 'lucide-react';
-import { supabase } from '../lib/supabase';
+import { localDb } from '../lib/localDb';
 import { NepaliDatePicker } from '../components/NepaliDatePicker';
 import { 
   toBsDateString, 
@@ -108,11 +108,11 @@ export const Accounting: React.FC = () => {
     { id: 2, accountId: '4010', accountCode: '4010', accountName: 'IT & Software Development Revenue', description: '', debit: 0, credit: 0 },
   ]);
 
-  // Sync with Supabase on mount
-  const syncWithSupabase = useCallback(async () => {
+  // Sync with localDb on mount
+  const syncWithlocalDb = useCallback(async () => {
     setLoading(true);
     try {
-      const { data: dbEntries, error } = await supabase
+      const { data: dbEntries, error } = await localDb
         .from('journal_entries')
         .select(`
           *,
@@ -160,15 +160,15 @@ export const Accounting: React.FC = () => {
         localStorage.setItem(LOCAL_STORAGE_JOURNAL_KEY, JSON.stringify(mapped));
       }
     } catch (e) {
-      console.warn('Supabase journal fetch note:', e);
+      console.warn('localDb journal fetch note:', e);
     } finally {
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    syncWithSupabase();
-  }, [syncWithSupabase]);
+    syncWithlocalDb();
+  }, [syncWithlocalDb]);
 
   // JV Modal calculations
   const modalDebits = useMemo(() => jvLines.reduce((acc, l) => acc + (Number(l.debit) || 0), 0), [jvLines]);
@@ -254,7 +254,7 @@ export const Accounting: React.FC = () => {
     setJournals(updated);
     localStorage.setItem(LOCAL_STORAGE_JOURNAL_KEY, JSON.stringify(updated));
 
-    // Sync to Supabase
+    // Sync to localDb
     try {
       const payload = {
         entry_no: newRecord.entry_no,
@@ -270,7 +270,7 @@ export const Accounting: React.FC = () => {
         created_by: 'Super Admin',
       };
 
-      const { data: dbEntry } = await supabase.from('journal_entries').insert([payload]).select().single();
+      const { data: dbEntry } = await localDb.from('journal_entries').insert([payload]).select().single();
       if (dbEntry?.id) {
         // Look up account IDs if available
         const linePayloads = jvLines.map((l) => ({
@@ -279,10 +279,10 @@ export const Accounting: React.FC = () => {
           debit: Number(l.debit) || 0,
           credit: Number(l.credit) || 0,
         }));
-        await supabase.from('journal_entry_lines').insert(linePayloads);
+        await localDb.from('journal_entry_lines').insert(linePayloads);
       }
     } catch (err) {
-      console.warn('Supabase post notice:', err);
+      console.warn('localDb post notice:', err);
     }
 
     setNewJvModalOpen(false);

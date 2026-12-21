@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect } from 'react';
-import { supabase } from '../lib/supabase';
+import { localDb } from '../lib/localDb';
 import { 
   ArrowUpRight, 
   ArrowDownRight, 
@@ -220,9 +220,9 @@ const Dashboard = () => {
           } catch {}
         }
 
-        // Live Supabase Payments
+        // Live localDb Payments
         try {
-          const { data: payData } = await supabase
+          const { data: payData } = await localDb
             .from('payments')
             .select('*, customers(name), invoices(invoice_no)')
             .order('payment_date', { ascending: false });
@@ -242,9 +242,9 @@ const Dashboard = () => {
           }
         } catch {}
 
-        // Live Supabase Expenses
+        // Live localDb Expenses
         try {
-          const { data: expData } = await supabase
+          const { data: expData } = await localDb
             .from('expenses')
             .select('*')
             .order('date', { ascending: false });

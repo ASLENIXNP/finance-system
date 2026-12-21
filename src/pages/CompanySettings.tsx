@@ -20,7 +20,7 @@ import {
   Eye,
   Download
 } from 'lucide-react';
-import { supabase } from '../lib/supabase';
+import { localDb } from '../lib/localDb';
 
 export interface CompanySettingsData {
   company_name: string;
@@ -109,12 +109,12 @@ const CompanySettings: React.FC = () => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const signatureInputRef = useRef<HTMLInputElement>(null);
 
-  // Load from Supabase on mount if available
+  // Load from localDb on mount if available
   useEffect(() => {
     let isMounted = true;
     const loadFromDb = async () => {
       try {
-        const { data, error } = await supabase
+        const { data, error } = await localDb
           .from('company_settings')
           .select('*')
           .limit(1)
@@ -390,7 +390,7 @@ const CompanySettings: React.FC = () => {
       localStorage.setItem('aslenix_company_settings', JSON.stringify(formData));
       window.dispatchEvent(new CustomEvent('company_settings_updated', { detail: formData }));
 
-      // 2. Sync with Supabase in the background. The local save above is
+      // 2. Sync with localDb in the background. The local save above is
       // already complete, so a slow connection never blocks the user.
       void (async () => {
         try {
@@ -417,23 +417,23 @@ const CompanySettings: React.FC = () => {
           updated_at: new Date().toISOString(),
         };
 
-          const { data: existingRows } = await supabase
+          const { data: existingRows } = await localDb
             .from('company_settings')
             .select('id')
             .limit(1);
 
           if (existingRows && existingRows.length > 0) {
-            await supabase
+            await localDb
               .from('company_settings')
               .update(payloadToDb)
               .eq('id', existingRows[0].id);
           } else {
-            await supabase
+            await localDb
               .from('company_settings')
               .insert([payloadToDb]);
           }
         } catch (dbErr) {
-          console.warn('Supabase sync note (local save retained):', dbErr);
+          console.warn('localDb sync note (local save retained):', dbErr);
         }
       })();
 

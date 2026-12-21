@@ -24,7 +24,7 @@ import {
   RotateCcw,
   X
 } from 'lucide-react';
-import { supabase } from '../lib/supabase';
+import { localDb } from '../lib/localDb';
 import { NepaliDatePicker } from '../components/NepaliDatePicker';
 import { 
   bsToAdDate, 
@@ -308,11 +308,11 @@ export const InvoiceCreate: React.FC = () => {
     };
   }, []);
 
-  // Fetch customers from Supabase, retaining newly created local customers when
+  // Fetch customers from localDb, retaining newly created local customers when
   // the network request has not completed or the customer has not synced yet.
   const loadCustomers = useCallback(async () => {
     try {
-      const { data, error } = await supabase
+      const { data, error } = await localDb
         .from('customers')
         .select('*')
         .order('name', { ascending: true });
@@ -327,11 +327,11 @@ export const InvoiceCreate: React.FC = () => {
     }
   }, []);
 
-  // Fetch invoices from Supabase
-  const loadInvoicesFromSupabase = useCallback(async () => {
+  // Fetch invoices from localDb
+  const loadInvoicesFromlocalDb = useCallback(async () => {
     setLoading(true);
     try {
-      const { data, error } = await supabase
+      const { data, error } = await localDb
         .from('invoices')
         .select(`
           *,
@@ -404,8 +404,8 @@ export const InvoiceCreate: React.FC = () => {
 
   useEffect(() => {
     loadCustomers();
-    loadInvoicesFromSupabase();
-  }, [loadCustomers, loadInvoicesFromSupabase]);
+    loadInvoicesFromlocalDb();
+  }, [loadCustomers, loadInvoicesFromlocalDb]);
 
   useEffect(() => {
     const refreshCustomers = () => setCustomers(getStoredCustomers());
@@ -542,7 +542,7 @@ export const InvoiceCreate: React.FC = () => {
   };
 
   // ==========================================
-  // SAVE INVOICE (Supabase + Local fallback)
+  // SAVE INVOICE (localDb + Local fallback)
   // ==========================================
   const handleSaveInvoice = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -622,7 +622,7 @@ export const InvoiceCreate: React.FC = () => {
     localStorage.setItem(LOCAL_STORAGE_INVOICES_KEY, JSON.stringify(updatedInvoices));
     setPreviewInvoice(newInvoice);
 
-    // 2. Sync to Supabase
+    // 2. Sync to localDb
     try {
       const invoicePayload = {
         invoice_no: newInvoice.invoice_no,
@@ -644,8 +644,8 @@ export const InvoiceCreate: React.FC = () => {
       };
 
       const { data: dbInv, error: invError } = isUpdatingInvoice
-        ? await supabase.from('invoices').update(invoicePayload).eq('invoice_no', newInvoice.invoice_no).select().maybeSingle()
-        : await supabase.from('invoices').insert([invoicePayload]).select().single();
+        ? await localDb.from('invoices').update(invoicePayload).eq('invoice_no', newInvoice.invoice_no).select().maybeSingle()
+        : await localDb.from('invoices').insert([invoicePayload]).select().single();
 
       if (!invError && dbInv?.id) {
         const itemRows = items.map((it) => ({
@@ -661,10 +661,10 @@ export const InvoiceCreate: React.FC = () => {
           amount: it.qty * it.rate - it.discount,
         }));
 
-        if (!isUpdatingInvoice) await supabase.from('invoice_items').insert(itemRows);
+        if (!isUpdatingInvoice) await localDb.from('invoice_items').insert(itemRows);
 
         // Audit Log
-        if (!isUpdatingInvoice) await supabase.from('audit_logs').insert([{
+        if (!isUpdatingInvoice) await localDb.from('audit_logs').insert([{
           table_name: 'invoices',
           record_id: dbInv.id,
           action: 'INSERT',
@@ -687,10 +687,10 @@ export const InvoiceCreate: React.FC = () => {
           created_by: 'Super Admin',
         };
 
-        if (!isUpdatingInvoice) await supabase.from('journal_entries').insert([jvPayload]);
+        if (!isUpdatingInvoice) await localDb.from('journal_entries').insert([jvPayload]);
 
         if (additionalAdvance > 0) {
-          await supabase.from('payments').insert([{
+          await localDb.from('payments').insert([{
             payment_ref: `ADV-${Date.now().toString().slice(-6)}`,
             customer_id: selectedCustomerId || null,
             amount: additionalAdvance,
@@ -702,7 +702,7 @@ export const InvoiceCreate: React.FC = () => {
         }
       }
     } catch (dbErr) {
-      console.warn('Supabase sync notice:', dbErr);
+      console.warn('localDb sync notice:', dbErr);
     }
 
     setEditingInvoiceId(null);
@@ -759,9 +759,9 @@ export const InvoiceCreate: React.FC = () => {
     setInvoices(updated);
     localStorage.setItem(LOCAL_STORAGE_INVOICES_KEY, JSON.stringify(updated));
 
-    // Sync to Supabase
+    // Sync to localDb
     try {
-      await supabase
+      await localDb
         .from('invoices')
         .update({
           amount_paid: newAmountPaid,
@@ -771,7 +771,7 @@ export const InvoiceCreate: React.FC = () => {
         .eq('invoice_no', selectedInvoiceForPayment.invoice_no);
 
       // Insert payment record
-      await supabase.from('payments').insert([{
+      await localDb.from('payments').insert([{
         payment_ref: paymentRef,
         customer_id: selectedInvoiceForPayment.customer_id || null,
         amount: payAmt,
@@ -836,9 +836,9 @@ export const InvoiceCreate: React.FC = () => {
     localStorage.setItem(LOCAL_STORAGE_INVOICES_KEY, JSON.stringify(updatedInvoices));
     localStorage.setItem(LOCAL_STORAGE_CREDIT_NOTES_KEY, JSON.stringify(updatedCreditNotes));
 
-    // Sync to Supabase
+    // Sync to localDb
     try {
-      await supabase
+      await localDb
         .from('invoices')
         .update({
           status: 'Cancelled',
@@ -846,7 +846,7 @@ export const InvoiceCreate: React.FC = () => {
         })
         .eq('invoice_no', invoiceToCancel.invoice_no);
 
-      await supabase.from('credit_notes').insert([{
+      await localDb.from('credit_notes').insert([{
         credit_note_no: creditNoteNo,
         customer_id: invoiceToCancel.customer_id || null,
         date: new Date().toISOString().slice(0, 10),
@@ -858,7 +858,7 @@ export const InvoiceCreate: React.FC = () => {
         status: 'Issued',
       }]);
 
-      await supabase.from('audit_logs').insert([{
+      await localDb.from('audit_logs').insert([{
         table_name: 'invoices',
         record_id: invoiceToCancel.id,
         action: 'CANCEL',
@@ -884,8 +884,8 @@ export const InvoiceCreate: React.FC = () => {
     localStorage.setItem(LOCAL_STORAGE_CREDIT_NOTES_KEY, JSON.stringify(remainingCreditNotes));
 
     try {
-      await supabase.from('credit_notes').delete().eq('invoice_no', invoiceToDelete.invoice_no);
-      await supabase.from('invoices').delete().eq('invoice_no', invoiceToDelete.invoice_no);
+      await localDb.from('credit_notes').delete().eq('invoice_no', invoiceToDelete.invoice_no);
+      await localDb.from('invoices').delete().eq('invoice_no', invoiceToDelete.invoice_no);
     } catch (error) {
       console.warn('Invoice was removed locally but the database removal could not be completed:', error);
     } finally {
@@ -1177,10 +1177,10 @@ export const InvoiceCreate: React.FC = () => {
 
               <button
                 type="button"
-                onClick={() => loadInvoicesFromSupabase()}
+                onClick={() => loadInvoicesFromlocalDb()}
                 disabled={loading}
                 className="p-2.5 bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-xl shadow-xs cursor-pointer"
-                title="Refresh from Supabase"
+                title="Refresh from localDb"
               >
                 <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
               </button>

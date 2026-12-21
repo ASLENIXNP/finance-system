@@ -18,7 +18,7 @@ import {
   Scale,
   FileSpreadsheet
 } from 'lucide-react';
-import { supabase } from '../lib/supabase';
+import { localDb } from '../lib/localDb';
 import { formatNepaliDate, getCurrentFiscalYear } from '../lib/nepaliDate';
 
 interface SidebarBranding {
@@ -97,12 +97,12 @@ const Layout = () => {
           setUserEmail(parsed.email);
         }
       } catch {
-        // continue to check supabase session
+        // continue to check localDb session
       }
     }
 
     // Get current session
-    supabase.auth.getSession().then(({ data: { session } }) => {
+    localDb.auth.getSession().then(({ data: { session } }) => {
       setHasCloudSession(Boolean(session?.user));
       if (session?.user) {
         setUserEmail(session.user.email || null);
@@ -115,7 +115,7 @@ const Layout = () => {
     });
 
     // Listen for auth changes
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data: { subscription } } = localDb.auth.onAuthStateChange((_event, session) => {
       setHasCloudSession(Boolean(session?.user));
       if (session?.user) {
         setUserEmail(session.user.email || null);
@@ -127,13 +127,13 @@ const Layout = () => {
       }
     });
 
-    return () => subscription.unsubscribe();
+    return () => { subscription.unsubscribe(); };
   }, [navigate]);
 
   const handleLogout = async () => {
     localStorage.removeItem('demo_user');
     try {
-      await supabase.auth.signOut();
+      await localDb.auth.signOut();
     } catch {
       // ignore offline errors
     }
@@ -280,8 +280,8 @@ const Layout = () => {
                 }`}
                 title={
                   hasCloudSession
-                    ? 'Connected to Supabase cloud database'
-                    : 'No Supabase Auth session — data is saved in this browser only until Supabase user auth is configured'
+                    ? 'Connected to localDb cloud database'
+                    : 'No localDb Auth session — data is saved in this browser only until localDb user auth is configured'
                 }
               >
                 <span

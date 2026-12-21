@@ -1035,3 +1035,160 @@ button[type="submit"]:not(.btn-danger):not(.btn-secondary):not(.text-rose-600):n
 ::-webkit-scrollbar-thumb:hover {
   background: #94a3b8;
 }
+
+/* Payroll workspace: dense financial data, arranged for quick scanning. */
+.payroll-dashboard {
+  max-width: 100%;
+}
+
+.payroll-hero {
+  position: relative;
+  overflow: hidden;
+  box-shadow: 0 16px 40px rgba(15, 23, 42, 0.06);
+}
+
+.payroll-hero::after {
+  content: "";
+  position: absolute;
+  width: 230px;
+  height: 230px;
+  right: -120px;
+  top: -155px;
+  border-radius: 999px;
+  background: radial-gradient(circle, rgba(196, 218, 255, 0.55), transparent 68%);
+  pointer-events: none;
+}
+
+.payroll-hero > * { position: relative; z-index: 1; }
+
+.payroll-hero-actions { justify-content: flex-end; }
+
+.payroll-period-picker {
+  min-height: 44px;
+  background: rgba(248, 250, 252, 0.9);
+}
+
+.payroll-period-picker select { min-height: 30px; }
+
+.payroll-kpi-card {
+  min-height: 166px;
+  overflow: hidden;
+}
+
+.payroll-kpi-card h3 {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.035em;
+  white-space: nowrap;
+}
+
+.payroll-tabs {
+  gap: 0.25rem;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.payroll-tabs::-webkit-scrollbar { display: none; }
+.payroll-tabs button { white-space: nowrap; }
+
+.payroll-toolbar {
+  min-height: 82px;
+}
+
+.payroll-toolbar-filters { flex: 1 1 560px; }
+.payroll-toolbar-actions { flex: 0 1 auto; justify-content: flex-end; }
+.payroll-toolbar-filters > .relative { flex: 1 1 260px; max-width: 380px; }
+
+.payroll-table-shell {
+  background: linear-gradient(180deg, #fff 0%, #fbfdff 100%);
+}
+
+.payroll-table-scroll {
+  overscroll-behavior-inline: contain;
+  scrollbar-color: #a5b4fc transparent;
+  scrollbar-width: thin;
+}
+
+.payroll-data-table {
+  min-width: 1510px;
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: fixed;
+}
+
+.payroll-data-table th {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%);
+  color: #475569;
+  line-height: 1.25;
+}
+
+.payroll-data-table th:first-child,
+.payroll-data-table td:first-child {
+  position: sticky;
+  left: 0;
+}
+
+.payroll-data-table th:first-child {
+  z-index: 5;
+  background: linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%);
+  box-shadow: 9px 0 15px -15px rgba(15, 23, 42, 0.3);
+}
+
+.payroll-data-row td {
+  border-bottom: 1px solid rgba(226, 232, 240, 0.85);
+  vertical-align: middle;
+}
+
+.payroll-data-row:last-child td { border-bottom: 0; }
+
+.payroll-data-row .payroll-employee-cell {
+  z-index: 2;
+  background: inherit;
+  box-shadow: 9px 0 15px -16px rgba(15, 23, 42, 0.32);
+}
+
+.payroll-data-row:hover .payroll-employee-cell {
+  background: #eff6ff;
+}
+
+.payroll-data-row .payroll-money-cell,
+.payroll-data-row .payroll-net-cell {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.015em;
+}
+
+.payroll-net-cell {
+  background: rgba(236, 253, 245, 0.46);
+}
+
+.payroll-data-row:hover .payroll-net-cell { background: #dcfce7; }
+.payroll-actions-cell { min-width: 162px; }
+
+.payroll-col-employee { width: 285px; }
+.payroll-col-day { width: 76px; }
+.payroll-col-money { width: 118px; }
+.payroll-col-money-lg { width: 144px; }
+.payroll-col-net { width: 132px; }
+.payroll-col-status { width: 105px; }
+.payroll-col-actions { width: 182px; }
+
+@media (max-width: 1279px) {
+  .payroll-toolbar-actions { justify-content: flex-start; }
+}
+
+@media (max-width: 767px) {
+  .payroll-dashboard { gap: 1rem; }
+  .payroll-hero { padding: 1.25rem; }
+  .payroll-hero-actions { justify-content: flex-start; }
+  .payroll-hero-actions > * { width: 100%; justify-content: center; }
+  .payroll-period-picker { justify-content: center; }
+  .payroll-kpi-card { min-height: 145px; }
+  .payroll-toolbar { padding: 0.875rem; }
+  .payroll-toolbar-filters, .payroll-toolbar-actions { align-items: stretch; }
+  .payroll-toolbar-filters > .relative { min-width: 100%; max-width: none; }
+  .payroll-toolbar-actions > button:not(:first-child),
+  .payroll-toolbar-actions > div { flex: 1 1 auto; justify-content: center; }
+  .payroll-data-table { min-width: 1390px; }
+}

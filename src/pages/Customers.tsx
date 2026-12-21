@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import ConfirmModal from '../components/ConfirmModal';
 import SlideToDelete from '../components/SlideToDelete';
-import { supabase } from '../lib/supabase';
+import { localDb } from '../lib/localDb';
 import { getTodayBsDate } from '../lib/nepaliDate';
 
 interface Customer {
@@ -178,13 +178,13 @@ const Customers = () => {
   const fetchCustomers = async (signal?: AbortSignal) => {
     try {
       setLoading(true);
-      const { data, error } = await supabase
+      const { data, error } = await localDb
         .from('customers')
         .select('*')
         .order('created_at', { ascending: false });
 
       if (error) {
-        console.warn('Using local customer records (Supabase offline/timeout):', error.message);
+        console.warn('Using local customer records (localDb offline/timeout):', error.message);
         return;
       }
 
@@ -234,10 +234,10 @@ const Customers = () => {
         setIsModalOpen(false);
         setIsSubmitting(false);
 
-        // Background sync to Supabase without blocking UI
+        // Background sync to localDb without blocking UI
         void (async () => {
           try {
-            const { error: updateErr } = await supabase
+            const { error: updateErr } = await localDb
               .from('customers')
               .update({
                 name: formData.name,
@@ -250,7 +250,7 @@ const Customers = () => {
               })
               .eq('id', editingId);
             if (updateErr) {
-              console.warn('Customer Supabase update blocked/failed:', updateErr.message);
+              console.warn('Customer localDb update blocked/failed:', updateErr.message);
             }
           } catch (dbErr) {
             console.warn('Customer update offline notice:', dbErr);
@@ -276,10 +276,10 @@ const Customers = () => {
         setIsModalOpen(false);
         setIsSubmitting(false);
 
-        // Background sync to Supabase without blocking UI
+        // Background sync to localDb without blocking UI
         void (async () => {
           try {
-            const { data: insertedData, error: insertErr } = await supabase.from('customers').insert([
+            const { data: insertedData, error: insertErr } = await localDb.from('customers').insert([
               {
                 customer_id: newId,
                 ...formData
@@ -287,7 +287,7 @@ const Customers = () => {
             ]).select();
 
             if (insertErr) {
-              console.warn('Customer Supabase insert blocked/failed:', insertErr.message);
+              console.warn('Customer localDb insert blocked/failed:', insertErr.message);
             }
 
             if (insertedData?.[0]?.id) {
@@ -316,7 +316,7 @@ const Customers = () => {
     saveCustomers(updated);
 
     try {
-      await supabase
+      await localDb
         .from('customers')
         .update({ is_active: !currentStatus })
         .eq('id', customerId);
@@ -359,7 +359,7 @@ const Customers = () => {
     setDeleteModalOpen(false);
 
     try {
-      await supabase
+      await localDb
         .from('customers')
         .delete()
         .or(`id.eq.${customerToDelete},customer_id.eq.${target?.customer_id || customerToDelete}`);

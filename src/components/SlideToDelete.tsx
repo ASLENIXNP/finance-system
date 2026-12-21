@@ -12,13 +12,20 @@ interface SlideToDeleteProps {
  */
 const SlideToDelete = ({ onDelete, label = 'Slide left to delete' }: SlideToDeleteProps) => {
   const startX = useRef<number | null>(null);
+  const distanceRef = useRef(0);
   const [distance, setDistance] = useState(0);
   const [dragging, setDragging] = useState(false);
   const threshold = 68;
 
-  const finish = () => {
-    const shouldDelete = distance >= threshold;
+  const finish = (endX?: number) => {
+    if (startX.current !== null && endX !== undefined) {
+      distanceRef.current = Math.max(0, Math.min(126, startX.current - endX));
+    }
+    // Pointer-up can occur before React has committed the final pointer-move
+    // state update. Keep the current drag distance in a ref for correctness.
+    const shouldDelete = distanceRef.current >= threshold;
     startX.current = null;
+    distanceRef.current = 0;
     setDragging(false);
     setDistance(0);
     if (shouldDelete) onDelete();
@@ -42,10 +49,18 @@ const SlideToDelete = ({ onDelete, label = 'Slide left to delete' }: SlideToDele
         }}
         onPointerMove={(event) => {
           if (startX.current === null) return;
-          setDistance(Math.max(0, Math.min(126, startX.current - event.clientX)));
+          const nextDistance = Math.max(0, Math.min(126, startX.current - event.clientX));
+          distanceRef.current = nextDistance;
+          setDistance(nextDistance);
         }}
-        onPointerUp={finish}
-        onPointerCancel={finish}
+        onPointerUp={(event) => finish(event.clientX)}
+        onPointerCancel={() => finish()}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            onDelete();
+          }
+        }}
       >
         <Trash2 size={15} />
         <span className="text-[10px] font-semibold">Delete</span>

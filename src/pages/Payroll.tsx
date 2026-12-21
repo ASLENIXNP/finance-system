@@ -40,9 +40,9 @@ import {
 import ConfirmModal from '../components/ConfirmModal';
 import SlideToDelete from '../components/SlideToDelete';
 import { NepaliDatePicker } from '../components/NepaliDatePicker';
-import { formatNepaliDate, getTodayBsDate } from '../lib/nepaliDate';
+import { NEPALI_MONTHS, formatNepaliDate, getTodayBsDate, parseToNepaliDate } from '../lib/nepaliDate';
 import { EmployeeIdCard } from '../components/EmployeeIdCard';
-import { supabase } from '../lib/supabase';
+import { localDb } from '../lib/localDb';
 import { getStoredCompanySettings } from './CompanySettings';
 
 export interface Employee {
@@ -65,6 +65,7 @@ export interface Employee {
 }
 
 interface EmployeeDatabaseRow {
+  id: string;
   employee_code: string;
   name: string;
   designation: string;
@@ -79,6 +80,33 @@ interface EmployeeDatabaseRow {
   joining_date: string | null;
   is_active: boolean | null;
   photo_url: string | null;
+  notes: string | null;
+}
+
+interface PayrollDatabaseRow {
+  id: string;
+  payroll_ref: string;
+  employee_id: string;
+  month: string;
+  year: number;
+  total_working_days: number | string;
+  present_days: number | string;
+  absent_days: number | string;
+  half_days: number | string;
+  effective_days: number | string;
+  fixed_salary: number | string;
+  per_day_rate: number | string;
+  earned_salary: number | string;
+  attendance_salary: number | string;
+  bonus_allowance: number | string;
+  deductions: number | string;
+  net_before_tds: number | string;
+  tds_rate: number | string;
+  tds_amount: number | string;
+  net_salary: number | string;
+  payment_status: PayrollRecord['payment_status'] | null;
+  payment_date: string | null;
+  payment_method: string | null;
   notes: string | null;
 }
 
@@ -288,6 +316,15 @@ const numberToWordsNepali = (num: number): string => {
 
 const Payroll = () => {
   const [activeTab, setActiveTab] = useState<'payroll' | 'employees'>('payroll');
+  // Use the same shared BS conversion used by the dashboard. This is computed
+  // once on page load so manually selected periods are never reset on render.
+  const currentPayrollPeriod = useMemo(() => {
+    const bs = parseToNepaliDate(getTodayBsDate()).getBS();
+    return {
+      month: NEPALI_MONTHS[bs.month]?.name || monthsList[0],
+      year: bs.year,
+    };
+  }, []);
 
   // Persistent state for Employees
   // Persistent state for Employees (with automatic migration from legacy EMP- to fixed ASL-)
@@ -339,72 +376,24 @@ const Payroll = () => {
     return Array.from(map.values());
   };
 
-  // Persistent state for Payroll Records with backward-compatible mapper and automatic deduplication
-  const [payrollRecords, setPayrollRecords] = useState<PayrollRecord[]>(() => {
-    const saved = localStorage.getItem('aslenix_payroll_records');
-    if (saved) {
-      try {
-        const parsed = JSON.parse(saved);
-        const mapped = (Array.isArray(parsed) ? parsed : [])
-          .filter((r: any) => !DUMMY_SEED_PAYROLL_IDS.has(r.id))
-          .map((r: any) => {
-            const employee_id = (r.employee_id || '').replace(/^EMP-/i, 'ASL-');
-            const employee_code = (r.employee_code || '').replace(/^EMP-/i, 'ASL-');
-            const total_working_days = Math.max(1, Number(r.total_working_days) || DEFAULT_WORKING_DAYS);
-            const present_days = Math.max(0, Number(r.present_days) || 0);
-            const half_days = Math.max(0, Number(r.half_days) || 0);
-            const bonus_allowance = Math.max(0, Number(r.bonus_allowance) || 0);
-            const deductions = Math.max(0, Number(r.deductions) || 0);
-            const tds_rate = r.tds_rate ?? 1;
-
-            const normalized = calculatePayrollValues(
-              Number(r.fixed_salary) || 0,
-              total_working_days,
-              present_days,
-              half_days,
-              bonus_allowance,
-              deductions,
-              r.tds_rate !== 0,
-              tds_rate
-            );
-
-            return {
-              ...r,
-              employee_id,
-              employee_code,
-              total_working_days: normalized.total_working_days,
-              present_days: normalized.present_days,
-              half_days: normalized.half_days,
-              absent_days: normalized.absent_days,
-              effective_days: normalized.effective_days,
-              fixed_salary: normalized.fixed_salary,
-              per_day_rate: normalized.per_day_rate,
-              attendance_salary: Number(normalized.attendance_salary.toFixed(2)),
-              earned_salary: Number(normalized.attendance_salary.toFixed(2)),
-              bonus_allowance,
-              deductions,
-              net_before_tds: Number(normalized.net_before_tds.toFixed(2)),
-              tds_rate,
-              tds_amount: normalized.tds_amount,
-              net_salary: Number(normalized.net_salary.toFixed(2))
-            };
-          });
-        // Deduplicate immediately on load so any existing duplicates in user storage are cleaned up!
-        return deduplicatePayrollRecords(mapped);
-      } catch (e) {
-        console.error('Error loading payroll records:', e);
-      }
-    }
-    return [];
-  });
+  // PostgreSQL is the source of truth. localStorage remains only as an offline cache.
+  const [payrollRecords, setPayrollRecords] = useState<PayrollRecord[]>([]);
+  const [payrollSyncError, setPayrollSyncError] = useState<string | null>(null);
+  const [payrollSyncMessage, setPayrollSyncMessage] = useState<string | null>(null);
+  const [payrollSyncLoading, setPayrollSyncLoading] = useState(true);
 
   // Filters & Period
-  const [selectedMonth, setSelectedMonth] = useState('Ashwin');
-  const [selectedYear, setSelectedYear] = useState(2083);
+  const [selectedMonth, setSelectedMonth] = useState(() => currentPayrollPeriod.month);
+  const [selectedYear, setSelectedYear] = useState(() => currentPayrollPeriod.year);
   const [searchTerm, setSearchTerm] = useState('');
   const [departmentFilter, setDepartmentFilter] = useState('All');
   const [statusFilter, setStatusFilter] = useState('All');
   const [defaultWorkingDays, setDefaultWorkingDays] = useState(DEFAULT_WORKING_DAYS);
+  const payrollYearOptions = useMemo(() => {
+    const years = new Set([selectedYear, currentPayrollPeriod.year]);
+    for (let offset = -3; offset <= 3; offset += 1) years.add(currentPayrollPeriod.year + offset);
+    return Array.from(years).sort((a, b) => b - a);
+  }, [currentPayrollPeriod.year, selectedYear]);
 
   // Modals
   const [isSalaryModalOpen, setIsSalaryModalOpen] = useState(false);
@@ -449,8 +438,8 @@ const Payroll = () => {
   // Form states for Salary Calculation Modal
   const [salaryFormData, setSalaryFormData] = useState({
     employee_id: '',
-    month: 'Ashwin',
-    year: 2083,
+    month: currentPayrollPeriod.month,
+    year: currentPayrollPeriod.year,
     total_working_days: defaultWorkingDays,
     present_days: defaultWorkingDays,
     half_days: 0,
@@ -549,7 +538,9 @@ const Payroll = () => {
   });
 
   const employeeFromDatabaseRow = (row: EmployeeDatabaseRow): Employee => ({
-    id: row.employee_code,
+    // Keep the database UUID separate from the human-facing employee code.
+    // payroll_records.employee_id is a UUID foreign key, not an employee code.
+    id: row.id,
     employee_code: row.employee_code,
     name: row.name,
     designation: row.designation,
@@ -567,6 +558,138 @@ const Payroll = () => {
     notes: row.notes || '',
   });
 
+  const payrollToDatabaseRow = (record: PayrollRecord) => ({
+    payroll_ref: record.payroll_ref,
+    employee_id: record.employee_id,
+    month: record.month,
+    year: record.year,
+    total_working_days: record.total_working_days,
+    present_days: record.present_days,
+    absent_days: record.absent_days,
+    half_days: record.half_days,
+    effective_days: record.effective_days,
+    fixed_salary: record.fixed_salary,
+    per_day_rate: record.per_day_rate,
+    earned_salary: record.earned_salary,
+    attendance_salary: record.attendance_salary,
+    bonus_allowance: record.bonus_allowance,
+    deductions: record.deductions,
+    net_before_tds: record.net_before_tds,
+    tds_rate: record.tds_rate,
+    tds_amount: record.tds_amount,
+    net_salary: record.net_salary,
+    payment_status: record.payment_status,
+    payment_date: record.payment_date || null,
+    payment_method: record.payment_method || null,
+    notes: record.notes || null,
+  });
+
+  const payrollFromDatabaseRow = (row: PayrollDatabaseRow, employeeDirectory: Employee[]): PayrollRecord => {
+    const employee = employeeDirectory.find((item) => item.id === row.employee_id);
+    const normalized = calculatePayrollValues(
+      Number(row.fixed_salary) || 0,
+      Number(row.total_working_days) || DEFAULT_WORKING_DAYS,
+      Number(row.present_days) || 0,
+      Number(row.half_days) || 0,
+      Number(row.bonus_allowance) || 0,
+      Number(row.deductions) || 0,
+      Number(row.tds_rate) > 0,
+      Number(row.tds_rate) || 1
+    );
+    return {
+      ...normalized,
+      id: row.id,
+      payroll_ref: row.payroll_ref,
+      employee_id: row.employee_id,
+      employee_code: employee?.employee_code || '',
+      employee_name: employee?.name || 'Unknown employee',
+      designation: employee?.designation || '',
+      department: employee?.department || 'General',
+      month: row.month,
+      year: Number(row.year),
+      payment_status: row.payment_status || 'Unpaid',
+      payment_date: row.payment_date || undefined,
+      payment_method: row.payment_method || undefined,
+      notes: row.notes || '',
+    };
+  };
+
+  const loadPayrollRecords = async (employeeDirectory = employees) => {
+    setPayrollSyncLoading(true);
+    setPayrollSyncError(null);
+    try {
+      const { data, error } = await localDb
+        .from('payroll_records')
+        .select('*')
+        .order('created_at', { ascending: true });
+      if (error) throw error;
+      let databaseRows = data ?? [];
+      // Import the legacy device cache only when the shared table is empty.
+      // This preserves pre-migration payroll without ever overwriting existing
+      // PostgreSQL records, and converts display codes to employee UUIDs.
+      if (databaseRows.length === 0) {
+        const cachedText = localStorage.getItem('aslenix_payroll_records');
+        const cached = cachedText ? JSON.parse(cachedText) : [];
+        if (Array.isArray(cached)) {
+          const legacyRecords = cached
+            .filter((record: any) => !DUMMY_SEED_PAYROLL_IDS.has(record.id))
+            .map((record: any): PayrollRecord | null => {
+              const employee = employeeDirectory.find((item) =>
+                item.id === record.employee_id || item.employee_code === record.employee_id || item.employee_code === record.employee_code
+              );
+              const payrollRef = record.payroll_ref || record.id;
+              if (!employee || !payrollRef) return null;
+              const tdsRate = Number(record.tds_rate ?? 1);
+              const calculated = calculatePayrollValues(
+                Number(record.fixed_salary) || employee.fixed_salary,
+                Number(record.total_working_days) || DEFAULT_WORKING_DAYS,
+                Number(record.present_days) || 0,
+                Number(record.half_days) || 0,
+                Number(record.bonus_allowance) || 0,
+                Number(record.deductions) || 0,
+                tdsRate > 0,
+                tdsRate || 1
+              );
+              return {
+                ...calculated,
+                id: record.id || payrollRef,
+                payroll_ref: payrollRef,
+                employee_id: employee.id,
+                employee_code: employee.employee_code,
+                employee_name: employee.name,
+                designation: employee.designation,
+                department: employee.department,
+                month: record.month,
+                year: Number(record.year),
+                payment_status: record.payment_status || 'Unpaid',
+                payment_date: record.payment_date || undefined,
+                payment_method: record.payment_method || undefined,
+                notes: record.notes || '',
+              };
+            })
+            .filter((record): record is PayrollRecord => record !== null);
+          const uniqueLegacyRecords = deduplicatePayrollRecords(legacyRecords);
+          if (uniqueLegacyRecords.length > 0) {
+            const { data: migratedRows, error: migrationError } = await localDb
+              .from('payroll_records')
+              .upsert(uniqueLegacyRecords.map(payrollToDatabaseRow), { onConflict: 'payroll_ref' });
+            if (migrationError) throw migrationError;
+            databaseRows = migratedRows ?? [];
+            setPayrollSyncMessage(`${uniqueLegacyRecords.length} legacy payroll record${uniqueLegacyRecords.length === 1 ? '' : 's'} migrated to PostgreSQL.`);
+          }
+        }
+      }
+      const records = deduplicatePayrollRecords(databaseRows.map((row: PayrollDatabaseRow) => payrollFromDatabaseRow(row, employeeDirectory)));
+      setPayrollRecords(records);
+      localStorage.setItem('aslenix_payroll_records', JSON.stringify(records));
+    } catch (error) {
+      console.error('Failed to load payroll records:', error);
+      setPayrollSyncError(error instanceof Error ? error.message : 'Payroll records could not be loaded from the database.');
+    } finally {
+      setPayrollSyncLoading(false);
+    }
+  };
+
   useEffect(() => {
     let cancelled = false;
 
@@ -576,7 +699,7 @@ const Payroll = () => {
 
       try {
         const savedEmployees = localStorage.getItem('aslenix_employees');
-        const hasMigratedEmployees = localStorage.getItem('aslenix_employees_synced_to_supabase') === 'true';
+        const hasMigratedEmployees = localStorage.getItem('aslenix_employees_synced_to_localDb') === 'true';
 
         if (!savedEmployees) {
           setEmployees([]);
@@ -588,26 +711,27 @@ const Payroll = () => {
 
           const legacyEmployees = parsed as Employee[];
           if (legacyEmployees.length > 0) {
-            const { error } = await supabase
+            const { error } = await localDb
               .from('employees')
               .upsert(legacyEmployees.map(employeeToDatabaseRow), { onConflict: 'employee_code' });
             if (error) throw error;
           }
-          localStorage.setItem('aslenix_employees_synced_to_supabase', 'true');
+          localStorage.setItem('aslenix_employees_synced_to_localDb', 'true');
         }
 
-        const { data, error } = await supabase
+        const { data, error } = await localDb
           .from('employees')
           .select('*')
           .order('created_at', { ascending: true });
         if (error) throw error;
         if (cancelled) return;
 
-        const sharedEmployees = (data ?? []).map((row) => employeeFromDatabaseRow(row));
+        const sharedEmployees = (data ?? []).map((row: EmployeeDatabaseRow) => employeeFromDatabaseRow(row));
         setEmployees(sharedEmployees);
         localStorage.setItem('aslenix_employees', JSON.stringify(sharedEmployees));
-        localStorage.setItem('aslenix_employees_synced_to_supabase', 'true');
+        localStorage.setItem('aslenix_employees_synced_to_localDb', 'true');
         employeeSyncReady.current = true;
+        await loadPayrollRecords(sharedEmployees);
       } catch (error) {
         console.error('Failed to load shared employee records:', error);
         if (!cancelled) {
@@ -625,8 +749,18 @@ const Payroll = () => {
     };
 
     void loadSharedEmployees();
+    // The Super Admin screen can appear before its non-blocking localDb sign
+    // in finishes.  Retry automatically once that session arrives instead of
+    // requiring the employee directory to be manually refreshed.
+    const { data: { subscription } } = localDb.auth.onAuthStateChange((_event, session) => {
+      if (session && !employeeSyncReady.current && !cancelled) {
+        void loadSharedEmployees();
+      }
+    });
+
     return () => {
       cancelled = true;
+      subscription.unsubscribe();
     };
   }, []);
 
@@ -635,6 +769,10 @@ const Payroll = () => {
     const removedCodes = employees
       .filter((employee) => !updated.some((next) => next.employee_code === employee.employee_code))
       .map((employee) => employee.employee_code);
+    const changedEmployees = updated.filter((employee) => {
+      const previous = employees.find((current) => current.employee_code === employee.employee_code);
+      return !previous || JSON.stringify(employeeToDatabaseRow(previous)) !== JSON.stringify(employeeToDatabaseRow(employee));
+    });
 
     setEmployees(updated);
     localStorage.setItem('aslenix_employees', JSON.stringify(updated));
@@ -643,20 +781,32 @@ const Payroll = () => {
 
     const syncChanges = async () => {
       setEmployeeSyncError(null);
-      if (updated.length > 0) {
-        const { error } = await supabase
+      // Only send the records that changed.  Besides avoiding needless writes,
+      // this prevents one old/invalid profile photo from blocking every other
+      // employee update in a bulk upsert.
+      if (changedEmployees.length > 0) {
+        const { data, error } = await localDb
           .from('employees')
-          .upsert(updated.map(employeeToDatabaseRow), { onConflict: 'employee_code' });
+          .upsert(changedEmployees.map(employeeToDatabaseRow), { onConflict: 'employee_code' });
         if (error) throw error;
+        // New employees receive their PostgreSQL UUID here. Keeping that UUID
+        // in React state lets payroll be generated immediately without a page
+        // refresh and satisfies payroll_records.employee_id's foreign key.
+        const persistedByCode = new Map<string, Employee>(
+          (data ?? []).map((row: EmployeeDatabaseRow) => [row.employee_code, employeeFromDatabaseRow(row)])
+        );
+        const synchronizedEmployees = updated.map((employee) => persistedByCode.get(employee.employee_code) || employee);
+        setEmployees(synchronizedEmployees);
+        localStorage.setItem('aslenix_employees', JSON.stringify(synchronizedEmployees));
       }
       if (removedCodes.length > 0) {
-        const { error } = await supabase
+        const { error } = await localDb
           .from('employees')
           .delete()
           .in('employee_code', removedCodes);
         if (error) throw error;
       }
-      localStorage.setItem('aslenix_employees_synced_to_supabase', 'true');
+      localStorage.setItem('aslenix_employees_synced_to_localDb', 'true');
     };
 
     void syncChanges().catch((error: unknown) => {
@@ -669,57 +819,45 @@ const Payroll = () => {
     });
   };
 
-  const savePayrollRecords = (updated: PayrollRecord[]) => {
+  const savePayrollRecords = (updated: PayrollRecord[], successMessage = 'Payroll records saved to PostgreSQL.') => {
     const cleanList = deduplicatePayrollRecords(updated);
+    const removedRefs = payrollRecords
+      .filter((previous) => !cleanList.some((next) => next.payroll_ref === previous.payroll_ref))
+      .map((record) => record.payroll_ref);
     setPayrollRecords(cleanList);
     localStorage.setItem('aslenix_payroll_records', JSON.stringify(cleanList));
+    setPayrollSyncMessage(null);
+
+    void (async () => {
+      try {
+        setPayrollSyncError(null);
+        const { data, error } = await localDb
+          .from('payroll_records')
+          .upsert(cleanList.map(payrollToDatabaseRow), { onConflict: 'payroll_ref' });
+        if (error) throw error;
+        if (removedRefs.length > 0) {
+          const { error: deleteError } = await localDb
+            .from('payroll_records')
+            .delete()
+            .in('payroll_ref', removedRefs);
+          if (deleteError) throw deleteError;
+        }
+        const saved = deduplicatePayrollRecords((data ?? []).map((row: PayrollDatabaseRow) => payrollFromDatabaseRow(row, employees)));
+        // The API returns PostgreSQL UUIDs for newly created rows; retain any
+        // unchanged client records while replacing newly generated temporary ids.
+        const savedByRef = new Map(saved.map((record) => [record.payroll_ref, record]));
+        const synchronized = cleanList.map((record) => savedByRef.get(record.payroll_ref) || record);
+        setPayrollRecords(synchronized);
+        localStorage.setItem('aslenix_payroll_records', JSON.stringify(synchronized));
+        setPayrollSyncMessage(successMessage);
+      } catch (error) {
+        console.error('Failed to save payroll records:', error);
+        setPayrollSyncError(error instanceof Error ? error.message : 'Payroll changes were saved locally but could not sync to PostgreSQL.');
+      }
+    })();
   };
 
-  const handleRefreshPayrollTable = () => {
-    try {
-      const storedEmployees = localStorage.getItem('aslenix_employees');
-      if (storedEmployees !== null) {
-        const parsedEmployees: unknown = JSON.parse(storedEmployees);
-        if (!Array.isArray(parsedEmployees)) {
-          throw new Error('Saved employee data is not a list.');
-        }
-        setEmployees(parsedEmployees as Employee[]);
-      }
-
-      const storedPayroll = localStorage.getItem('aslenix_payroll_records');
-      if (storedPayroll !== null) {
-        const parsedPayroll: unknown = JSON.parse(storedPayroll);
-        if (!Array.isArray(parsedPayroll)) {
-          throw new Error('Saved payroll data is not a list.');
-        }
-
-        const mapped = (parsedPayroll as PayrollRecord[]).map(record => {
-          const tdsRate = record.tds_rate ?? 1;
-          const normalized = calculatePayrollValues(
-            record.fixed_salary,
-            record.total_working_days,
-            record.present_days,
-            record.half_days,
-            record.bonus_allowance,
-            record.deductions,
-            tdsRate > 0,
-            tdsRate
-          );
-
-          return {
-            ...record,
-            ...normalized,
-            employee_id: (record.employee_id || '').replace(/^EMP-/i, 'ASL-'),
-            employee_code: (record.employee_code || '').replace(/^EMP-/i, 'ASL-')
-          };
-        });
-        setPayrollRecords(deduplicatePayrollRecords(mapped));
-      }
-    } catch (error) {
-      console.error('Failed to refresh payroll table data:', error);
-      alert('Could not refresh payroll data. Please check the saved employee and payroll records.');
-    }
-  };
+  const handleRefreshPayrollTable = () => void loadPayrollRecords();
 
   // Filtered Payroll Records for Selected Period: guaranteed strictly 1 row per employee
   const periodPayrollRecords = useMemo(() => {
@@ -1279,13 +1417,13 @@ const Payroll = () => {
     }
   };
 
-  // Auto-Fill All Employees for the month using exact rules
-  const handleGenerateAllForMonth = () => {
+  // Auto-fill can include the complete payroll-eligible directory or only active staff.
+  const handleGenerateAllForMonth = (activeOnly = false) => {
     const existingEmployeeIds = new Set(periodPayrollRecords.map(r => r.employee_id));
-    const unrecordedEmployees = employees.filter(e => e.is_active && !existingEmployeeIds.has(e.id));
+    const unrecordedEmployees = employees.filter(e => (!activeOnly || e.is_active) && !existingEmployeeIds.has(e.id));
 
     if (unrecordedEmployees.length === 0) {
-      alert(`All active employees already have payroll records generated for ${selectedMonth} ${selectedYear}!`);
+      alert(`All ${activeOnly ? 'active ' : ''}eligible employees already have payroll records generated for ${selectedMonth} ${selectedYear}!`);
       return;
     }
 
@@ -1332,7 +1470,10 @@ const Payroll = () => {
       };
     });
 
-    savePayrollRecords([...newRecords, ...payrollRecords]);
+    savePayrollRecords(
+      [...newRecords, ...payrollRecords],
+      `${newRecords.length} payroll record${newRecords.length === 1 ? '' : 's'} saved to PostgreSQL.`
+    );
   };
 
   // Quick Action: Mark an existing record as Full Present (recalculates with exact rules)
@@ -1485,7 +1626,7 @@ const Payroll = () => {
     + Number(showPayrollAmountColumns.netSalary);
 
   return (
-    <div className="payroll-page-root space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
+    <div className="payroll-page-root payroll-dashboard space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
       {isPayrollRegisterPrinting && (
         <section id="printable-payroll-register" aria-label="Payroll register">
           <div className="payroll-register-letterhead">
@@ -1625,23 +1766,39 @@ const Payroll = () => {
           <p className="mt-1 text-xs">Your current device copy is retained. Verify the employees table permissions and photo_url database migration, then refresh.</p>
         </div>
       )}
+      {payrollSyncLoading && (
+        <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-800">
+          Loading payroll records from PostgreSQL...
+        </div>
+      )}
+      {payrollSyncError && (
+        <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+          <p className="font-semibold">Payroll data could not sync with PostgreSQL.</p>
+          <p>{payrollSyncError}</p>
+        </div>
+      )}
+      {payrollSyncMessage && !payrollSyncError && (
+        <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+          {payrollSyncMessage}
+        </div>
+      )}
       {/* Top Header */}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
-        <div>
+      <div className="payroll-hero flex flex-col xl:flex-row justify-between items-start xl:items-center gap-5 bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
+        <div className="min-w-0">
           <div className="flex items-center gap-2">
             <span className="p-2 bg-blue-50 text-accent rounded-xl">
               <Banknote size={24} />
             </span>
             <h1 className="text-2xl font-bold text-primary">Employee Salary & Payroll</h1>
           </div>
-          <p className="text-slate-500 text-sm mt-1">
+          <p className="text-slate-500 text-sm mt-1 max-w-2xl">
             Exact Attendance Calculation (Full, Half-Day, Absent), Allowances, 1% TDS, and Net Payout.
           </p>
         </div>
 
         {/* Month & Period Selector */}
-        <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
-          <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 shadow-sm">
+        <div className="payroll-hero-actions flex flex-wrap items-center gap-3 w-full xl:w-auto">
+          <div className="payroll-period-picker flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 shadow-sm">
             <Calendar size={16} className="text-slate-500" />
             <select
               value={selectedMonth}
@@ -1657,11 +1814,9 @@ const Payroll = () => {
               onChange={(e) => setSelectedYear(Number(e.target.value))}
               className="bg-transparent text-sm font-semibold text-slate-800 outline-none cursor-pointer border-l border-slate-200 pl-2"
             >
-              <option value={2084}>2084 BS</option>
-              <option value={2083}>2083 BS</option>
-              <option value={2082}>2082 BS</option>
-              <option value={2081}>2081 BS</option>
-              <option value={2080}>2080 BS</option>
+              {payrollYearOptions.map((year) => (
+                <option key={year} value={year}>{year} BS</option>
+              ))}
             </select>
           </div>
 
@@ -1676,9 +1831,9 @@ const Payroll = () => {
       </div>
 
       {/* KPI Summary Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+      <div className="payroll-kpi-grid grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
         {/* Card 1: Total Gross / Attendance Salary */}
-        <div className="glass card-tone-blue p-5 rounded-2xl shadow-xs border border-slate-200/80 hover:shadow-md transition-all flex flex-col justify-between">
+        <div className="payroll-kpi-card glass card-tone-blue p-5 rounded-2xl shadow-xs border border-slate-200/80 hover:shadow-md transition-all flex flex-col justify-between">
           <div className="flex items-center justify-between mb-3">
             <div className="w-10 h-10 bg-blue-100/90 rounded-xl flex items-center justify-center text-blue-700 border border-blue-200/80 shrink-0">
               <DollarSign size={20} />
@@ -1695,7 +1850,7 @@ const Payroll = () => {
         </div>
 
         {/* Card 2: 1% TDS Withheld */}
-        <div className="glass card-tone-rose p-5 rounded-2xl shadow-xs border border-slate-200/80 hover:shadow-md transition-all flex flex-col justify-between">
+        <div className="payroll-kpi-card glass card-tone-rose p-5 rounded-2xl shadow-xs border border-slate-200/80 hover:shadow-md transition-all flex flex-col justify-between">
           <div className="flex items-center justify-between mb-3">
             <div className="w-10 h-10 bg-rose-100/90 rounded-xl flex items-center justify-center text-rose-700 border border-rose-200/80 shrink-0">
               <Receipt size={20} />
@@ -1712,7 +1867,7 @@ const Payroll = () => {
         </div>
 
         {/* Card 3: Final Net Payroll */}
-        <div className="glass card-tone-mint p-5 rounded-2xl shadow-xs border border-slate-200/80 hover:shadow-md transition-all flex flex-col justify-between">
+        <div className="payroll-kpi-card glass card-tone-mint p-5 rounded-2xl shadow-xs border border-slate-200/80 hover:shadow-md transition-all flex flex-col justify-between">
           <div className="flex items-center justify-between mb-3">
             <div className="w-10 h-10 bg-emerald-100/90 rounded-xl flex items-center justify-center text-emerald-700 border border-emerald-200/80 shrink-0">
               <CheckCircle2 size={20} />
@@ -1729,7 +1884,7 @@ const Payroll = () => {
         </div>
 
         {/* Card 4: Pending Payout */}
-        <div className="glass card-tone-amber p-5 rounded-2xl shadow-xs border border-slate-200/80 hover:shadow-md transition-all flex flex-col justify-between">
+        <div className="payroll-kpi-card glass card-tone-amber p-5 rounded-2xl shadow-xs border border-slate-200/80 hover:shadow-md transition-all flex flex-col justify-between">
           <div className="flex items-center justify-between mb-3">
             <div className="w-10 h-10 bg-amber-100/90 rounded-xl flex items-center justify-center text-amber-700 border border-amber-200/80 shrink-0">
               <Clock size={20} />
@@ -1746,7 +1901,7 @@ const Payroll = () => {
         </div>
 
         {/* Card 5: Average Attendance */}
-        <div className="glass card-tone-lavender p-5 rounded-2xl shadow-xs border border-slate-200/80 hover:shadow-md transition-all flex flex-col justify-between">
+        <div className="payroll-kpi-card glass card-tone-lavender p-5 rounded-2xl shadow-xs border border-slate-200/80 hover:shadow-md transition-all flex flex-col justify-between">
           <div className="flex items-center justify-between mb-3">
             <div className="w-10 h-10 bg-indigo-100/90 rounded-xl flex items-center justify-center text-indigo-700 border border-indigo-200/80 shrink-0">
               <Percent size={20} />
@@ -1764,7 +1919,7 @@ const Payroll = () => {
       </div>
 
       {/* Tabs */}
-      <div className="flex border-b border-slate-200">
+      <div className="payroll-tabs flex border-b border-slate-200">
         <button
           onClick={() => setActiveTab('payroll')}
           className={`px-6 py-3 text-sm font-semibold border-b-2 transition-all cursor-pointer flex items-center gap-2 ${activeTab === 'payroll'
@@ -1791,8 +1946,8 @@ const Payroll = () => {
       {activeTab === 'payroll' && (
         <div className="space-y-4">
           {/* Controls & Batch Actions */}
-          <div className="flex flex-col lg:flex-row justify-between items-stretch lg:items-center gap-4 bg-gradient-to-r from-sky-50/90 via-white to-indigo-50/80 p-4 rounded-2xl border border-sky-100 shadow-[0_10px_30px_rgba(15,23,42,0.06)]">
-            <div className="flex flex-wrap items-center gap-3">
+          <div className="payroll-toolbar flex flex-col 2xl:flex-row justify-between items-stretch 2xl:items-center gap-4 bg-gradient-to-r from-sky-50/90 via-white to-indigo-50/80 p-4 rounded-2xl border border-sky-100 shadow-[0_10px_30px_rgba(15,23,42,0.06)]">
+            <div className="payroll-toolbar-filters flex flex-wrap items-center gap-3">
               {/* Search */}
               <div className="relative min-w-[260px]">
                 <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
@@ -1837,7 +1992,7 @@ const Payroll = () => {
             </div>
 
             {/* Quick Batch Actions & Admin Working Days Input */}
-            <div className="flex flex-wrap items-center gap-2.5">
+            <div className="payroll-toolbar-actions flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
                 onClick={handleRefreshPayrollTable}
@@ -1861,8 +2016,8 @@ const Payroll = () => {
               </div>
 
               <button
-                onClick={handleGenerateAllForMonth}
-                title="Generates salary record with 100% full present for all active employees not yet recorded"
+                onClick={() => handleGenerateAllForMonth()}
+                title="Generates salary records with 100% attendance for all eligible employees not yet recorded"
                 className="flex items-center gap-1.5 px-3.5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-xl border border-slate-200 transition-all cursor-pointer shadow-sm hover:shadow-md"
               >
                 <UserCheck size={14} className="text-emerald-600" />
@@ -1883,9 +2038,17 @@ const Payroll = () => {
           </div>
 
           {/* Payroll Table displaying all requested columns */}
-          <div className="bg-white rounded-2xl shadow-[0_12px_30px_rgba(15,23,42,0.06)] border border-slate-200/80 overflow-hidden ring-1 ring-slate-200/60">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm text-slate-600">
+          <div className="payroll-table-shell bg-white rounded-2xl shadow-[0_12px_30px_rgba(15,23,42,0.06)] border border-slate-200/80 overflow-hidden ring-1 ring-slate-200/60">
+            <div className="payroll-table-scroll overflow-x-auto">
+              <table className="payroll-data-table w-full text-left text-sm text-slate-600">
+                <colgroup>
+                  <col className="payroll-col-employee" />
+                  <col className="payroll-col-money" /><col className="payroll-col-day" /><col className="payroll-col-day" />
+                  <col className="payroll-col-day" /><col className="payroll-col-day" /><col className="payroll-col-day" />
+                  <col className="payroll-col-money" /><col className="payroll-col-money-lg" /><col className="payroll-col-money" />
+                  <col className="payroll-col-money" /><col className="payroll-col-money" /><col className="payroll-col-net" />
+                  <col className="payroll-col-status" /><col className="payroll-col-actions" />
+                </colgroup>
                 <thead className="bg-gradient-to-r from-slate-50 via-slate-50 to-slate-100 text-slate-500 uppercase text-[11px] font-semibold tracking-[0.12em] border-b border-slate-200">
                   <tr>
                     <th className="px-4 py-3.5 whitespace-nowrap">Employee</th>
@@ -1918,7 +2081,7 @@ const Payroll = () => {
                             <p className="text-sm text-slate-500">Click "+ Add / Calculate Salary" or "Auto-Fill All Employees" to generate records.</p>
                           </div>
                           <button
-                            onClick={handleGenerateAllForMonth}
+                            onClick={() => handleGenerateAllForMonth(true)}
                             className="btn-gradient mt-2 px-5 py-2 text-xs font-bold rounded-xl shadow-md transition-all"
                           >
                             Populate Active Employees
@@ -1938,9 +2101,9 @@ const Payroll = () => {
                       const isOptimizing = photoOptimizingId === empId;
 
                       return (
-                        <tr key={record.id} className="odd:bg-white even:bg-gradient-to-r even:from-white even:to-sky-50/50 hover:from-blue-50/70 hover:to-indigo-50/60 transition-colors">
+                        <tr key={record.id} className="payroll-data-row odd:bg-white even:bg-gradient-to-r even:from-white even:to-sky-50/50 hover:from-blue-50/70 hover:to-indigo-50/60 transition-colors">
                           {/* 1. Employee with Profile Photo */}
-                          <td className="px-4 py-3.5">
+                          <td className="payroll-employee-cell px-4 py-3.5">
                             <div className="flex items-center gap-3">
                               {photoSrc ? (
                                 <div className="relative shrink-0 group/row-photo">
@@ -2028,7 +2191,7 @@ const Payroll = () => {
                           </td>
 
                           {/* 2. Fixed Salary */}
-                          <td className="px-3 py-3.5 text-right font-medium text-slate-900 whitespace-nowrap">
+                          <td className="payroll-money-cell px-3 py-3.5 text-right font-medium text-slate-900 whitespace-nowrap">
                             {formatNPR(record.fixed_salary)}
                           </td>
 
@@ -2079,12 +2242,12 @@ const Payroll = () => {
                           </td>
 
                           {/* 8. Daily Rate */}
-                          <td className="px-3 py-3.5 text-right text-xs font-mono text-slate-600 whitespace-nowrap">
+                          <td className="payroll-money-cell px-3 py-3.5 text-right text-xs font-mono text-slate-600 whitespace-nowrap">
                             {formatNPR(record.per_day_rate)}
                           </td>
 
                           {/* 9. Gross/Attendance Salary */}
-                          <td className="px-3 py-3.5 text-right font-medium text-slate-800 whitespace-nowrap">
+                          <td className="payroll-money-cell px-3 py-3.5 text-right font-medium text-slate-800 whitespace-nowrap">
                             {formatNPR(record.attendance_salary)}
                           </td>
 
@@ -2112,7 +2275,7 @@ const Payroll = () => {
                           </td>
 
                           {/* 13. Net Payable */}
-                          <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                          <td className="payroll-net-cell px-4 py-3.5 text-right whitespace-nowrap">
                             <p className="font-extrabold text-emerald-700 text-sm leading-tight">
                               {formatNPR(record.net_salary)}
                             </p>
@@ -2137,7 +2300,7 @@ const Payroll = () => {
                           </td>
 
                           {/* 15. Actions */}
-                          <td className="px-3 py-3.5 text-right">
+                          <td className="payroll-actions-cell px-3 py-3.5 text-right">
                             <div className="flex items-center justify-end gap-1">
                               {/* Payslip */}
                               <button
@@ -3261,7 +3424,6 @@ const Payroll = () => {
                 </button>
                 <button
                   type="submit"
-                  onClick={handleSaveSalaryRecord}
                   className="btn-gradient px-5 py-2 rounded-xl font-bold text-xs active:scale-[0.98] transition-all flex items-center gap-2 cursor-pointer"
                 >
                   <Banknote size={14} className="text-black" />

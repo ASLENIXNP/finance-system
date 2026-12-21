@@ -1,33 +1,29 @@
-# React + TypeScript + Vite
+# ASLENIX Finance — local PostgreSQL
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+The app now uses a local PostgreSQL database through the included Node API. It no longer contains a hosted database client, hosted credentials, or hosted migration files.
 
-Currently, two official plugins are available:
+## First-time setup
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+1. Install PostgreSQL locally and create the database:
 
-## React Compiler
+   ```powershell
+   createdb -U postgres aslenix_finance
+   ```
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+2. Create the schema and initial local administrator:
 
-## Expanding the Oxlint configuration
+   ```powershell
+   psql -U postgres -d aslenix_finance -f database_setup.sql
+   ```
 
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `oxlint-tsgolint` and editing `.oxlintrc.json`:
+3. Set `DATABASE_URL` in `.env` if your PostgreSQL username, password, host, port, or database name differs from the supplied local default.
 
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
-```
+4. Start both the API and frontend:
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
-# finance-system
+   ```powershell
+   npm run dev
+   ```
+
+Open the Vite address displayed in the terminal (normally `http://localhost:5173`). The local API runs on port `3001`.
+
+The seeded local administrator is `aslenixtech@gmail.com` with password `aslenix@3212`. Change that password and the `JWT_SECRET` before using the app beyond local development.

@@ -12,7 +12,7 @@ import {
   ShieldCheck,
   Users as UsersIcon,
 } from 'lucide-react';
-import { supabase } from '../lib/supabase';
+import { localDb } from '../lib/localDb';
 
 interface UserItem {
   id: string;
@@ -50,21 +50,21 @@ const Users = () => {
     setError(null);
 
     try {
-      const { data, error: queryError } = await supabase
+      const { data, error: queryError } = await localDb
         .from('profiles')
         .select('id, full_name, role, created_at')
         .order('created_at', { ascending: false });
 
       if (queryError) throw queryError;
 
-      setUsers((data ?? []).map((profile) => ({
+      setUsers((data ?? []).map((profile: any) => ({
         id: profile.id,
         name: profile.full_name,
         role: roleLabels[profile.role] ?? profile.role,
         createdAt: profile.created_at,
       })));
     } catch (fetchError) {
-      console.error('Failed to load Supabase profiles:', fetchError);
+      console.error('Failed to load localDb profiles:', fetchError);
       setError(fetchError instanceof Error
         ? fetchError.message
         : 'Unable to load user profiles. Please try again.');
@@ -132,7 +132,7 @@ const Users = () => {
   };
 
   const metrics = [
-    { label: 'Supabase Profiles', value: stats.total, tag: 'DIRECTORY', color: 'blue', icon: <UsersIcon size={20} /> },
+    { label: 'localDb Profiles', value: stats.total, tag: 'DIRECTORY', color: 'blue', icon: <UsersIcon size={20} /> },
     { label: 'Administrators', value: stats.admins, tag: 'ADMIN ACCESS', color: 'purple', icon: <ShieldCheck size={20} /> },
     { label: 'Finance Staff', value: stats.financeStaff, tag: 'FINANCE ROLES', color: 'emerald', icon: <Briefcase size={20} /> },
     { label: 'Other Roles', value: stats.other, tag: 'OTHER ACCESS', color: 'orange', icon: <Shield size={20} /> },
@@ -150,7 +150,7 @@ const Users = () => {
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
           <h1 className="text-2xl font-bold text-primary tracking-tight">User Management</h1>
-          <p className="text-slate-500 text-sm mt-1">Profiles loaded from the shared Supabase database.</p>
+          <p className="text-slate-500 text-sm mt-1">Profiles loaded from the shared localDb database.</p>
         </div>
         <div className="flex items-center gap-3 w-full sm:w-auto">
           <button
@@ -230,7 +230,7 @@ const Users = () => {
           <div role="alert" className="m-4 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">
             <AlertCircle size={17} className="mt-0.5 shrink-0" />
             <div>
-              <p className="font-semibold">Could not load Supabase profiles</p>
+              <p className="font-semibold">Could not load localDb profiles</p>
               <p>{error}</p>
               <p className="mt-1 text-xs">Check that the profiles table exists and authenticated users have permission to read it.</p>
             </div>
@@ -250,7 +250,7 @@ const Users = () => {
               {loading ? (
                 <tr>
                   <td colSpan={3} className="px-6 py-14 text-center text-slate-500">
-                    <span className="inline-flex items-center gap-2"><RefreshCw size={16} className="animate-spin" /> Loading Supabase profiles...</span>
+                    <span className="inline-flex items-center gap-2"><RefreshCw size={16} className="animate-spin" /> Loading localDb profiles...</span>
                   </td>
                 </tr>
               ) : !error && filteredUsers.length === 0 ? (
@@ -261,7 +261,7 @@ const Users = () => {
                         <UsersIcon size={24} />
                       </div>
                       <p className="font-semibold text-slate-700 mt-1">
-                        {users.length === 0 ? 'No Supabase profiles found' : 'No profiles match your search'}
+                        {users.length === 0 ? 'No localDb profiles found' : 'No profiles match your search'}
                       </p>
                       <p className="text-xs text-slate-400 max-w-sm">
                         {users.length === 0 ? 'Profiles will appear here after they are created in the database.' : 'Try a different search or role filter.'}

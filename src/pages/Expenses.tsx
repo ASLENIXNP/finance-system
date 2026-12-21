@@ -21,7 +21,7 @@ import ConfirmModal from '../components/ConfirmModal';
 import SlideToDelete from '../components/SlideToDelete';
 import { NepaliDatePicker } from '../components/NepaliDatePicker';
 import { getTodayBsDate } from '../lib/nepaliDate';
-import { supabase } from '../lib/supabase';
+import { localDb } from '../lib/localDb';
 import { NEPAL_TDS_CATEGORIES, roundToTwoDecimals, isValidNepalPAN } from '../lib/accounting';
 
 export interface ExpenseItem {
@@ -210,11 +210,11 @@ const Expenses = () => {
     }
   };
 
-  // Sync with Supabase on mount
+  // Sync with localDb on mount
   useEffect(() => {
-    const syncFromSupabase = async () => {
+    const syncFromlocalDb = async () => {
       try {
-        const { data, error } = await supabase
+        const { data, error } = await localDb
           .from('expenses')
           .select('*')
           .order('date', { ascending: false });
@@ -258,10 +258,10 @@ const Expenses = () => {
           });
         }
       } catch (err) {
-        // Supabase offline / table absent fallback to localStorage
+        // localDb offline / table absent fallback to localStorage
       }
     };
-    syncFromSupabase();
+    syncFromlocalDb();
   }, []);
 
   // Current BS Year & Month calculation
@@ -474,14 +474,14 @@ const Expenses = () => {
       // 3. Attempt database deletion by both id (UUID) and expense_ref
       try {
         if (targetDbId) {
-          await supabase.from('expenses').delete().eq('id', targetDbId);
+          await localDb.from('expenses').delete().eq('id', targetDbId);
         }
-        await supabase
+        await localDb
           .from('expenses')
           .delete()
           .or(`expense_ref.eq.${targetRef},id.eq.${targetRef}`);
       } catch (err) {
-        console.error('Supabase expense delete error:', err);
+        console.error('localDb expense delete error:', err);
       }
     }
   };
@@ -530,7 +530,7 @@ const Expenses = () => {
       saveExpenseData(updated);
 
       try {
-        await supabase.from('expenses').update({
+        await localDb.from('expenses').update({
           date: formData.date,
           vendor_name: formData.vendor.trim(),
           category: finalCategory,
@@ -575,7 +575,7 @@ const Expenses = () => {
       saveExpenseData(updated);
 
       try {
-        const { data: insertedData } = await supabase.from('expenses').insert([{
+        const { data: insertedData } = await localDb.from('expenses').insert([{
           expense_ref: nextId,
           date: formData.date,
           vendor_name: formData.vendor.trim(),

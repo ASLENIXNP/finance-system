@@ -23,7 +23,7 @@ import ConfirmModal from '../components/ConfirmModal';
 import SlideToDelete from '../components/SlideToDelete';
 import { NepaliDatePicker } from '../components/NepaliDatePicker';
 import { formatNepaliDate, toBsDateString, getTodayBsDate } from '../lib/nepaliDate';
-import { supabase } from '../lib/supabase';
+import { localDb } from '../lib/localDb';
 
 export interface IncomeItem {
   id: string;
@@ -249,11 +249,11 @@ const Income = () => {
     }
   };
 
-  // Sync with Supabase on mount
+  // Sync with localDb on mount
   useEffect(() => {
-    const syncFromSupabase = async () => {
+    const syncFromlocalDb = async () => {
       try {
-        const { data, error } = await supabase
+        const { data, error } = await localDb
           .from('payments')
           .select('*, customers(name, pan_number), invoices(invoice_number)')
           .order('payment_date', { ascending: false });
@@ -301,7 +301,7 @@ const Income = () => {
         // Fallback to localStorage
       }
     };
-    syncFromSupabase();
+    syncFromlocalDb();
   }, []);
 
   // Current BS Year & Month calculation
@@ -537,14 +537,14 @@ const Income = () => {
       // 3. Attempt database deletion
       try {
         if (targetDbId) {
-          await supabase.from('payments').delete().eq('id', targetDbId);
+          await localDb.from('payments').delete().eq('id', targetDbId);
         }
-        await supabase
+        await localDb
           .from('payments')
           .delete()
           .or(`payment_ref.eq.${targetRef},id.eq.${targetRef}`);
       } catch (err) {
-        console.error('Supabase income delete error:', err);
+        console.error('localDb income delete error:', err);
       }
     }
   };
@@ -583,7 +583,7 @@ const Income = () => {
       saveIncomeData(updated);
 
       try {
-        await supabase.from('payments').update({
+        await localDb.from('payments').update({
           payment_date: formData.date,
           amount: finalAmount,
           method: formData.method,
@@ -614,7 +614,7 @@ const Income = () => {
       saveIncomeData(updated);
 
       try {
-        const { data: insertedData } = await supabase.from('payments').insert([{
+        const { data: insertedData } = await localDb.from('payments').insert([{
           payment_ref: nextId,
           payment_date: formData.date,
           amount: finalAmount,
