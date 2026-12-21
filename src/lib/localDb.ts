@@ -3,7 +3,9 @@ type Response = { data: any; error: Error | null };
 const API = import.meta.env.VITE_API_URL || 'http://localhost:3001/api';
 
 async function request(path: string, init?: RequestInit): Promise<any> {
-  const response = await fetch(`${API}${path}`, { headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) }, ...init });
+  const session = getSession(); const headers = new Headers(init?.headers);
+  headers.set('Content-Type', 'application/json'); if (session?.access_token) headers.set('Authorization', `Bearer ${session.access_token}`);
+  const response = await fetch(`${API}${path}`, { ...init, headers });
   if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || `Database request failed (${response.status})`);
   return response.json();
 }
@@ -41,13 +43,22 @@ class Query {
 
 type Listener = (event: string, session: any) => void;
 const listeners = new Set<Listener>();
-const getSession = () => { try { return JSON.parse(localStorage.getItem('aslenix_local_session') || 'null'); } catch { return null; } };
+const getSession = () => { try { return JSON.parse(localStorage.getItem('aslenix_local_session') || sessionStorage.getItem('aslenix_local_session') || 'null'); } catch { return null; } };
 export const localDb = {
   from: (table: string) => new Query(table),
   auth: {
-    async signInWithPassword({ email, password }: { email: string; password: string }) { try { const session = await request('/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }); localStorage.setItem('aslenix_local_session', JSON.stringify(session)); listeners.forEach(l => l('SIGNED_IN', session)); return { data: { session, user: session.user }, error: null }; } catch (error) { return { data: { session: null, user: null }, error: error as Error }; } },
-    async signOut() { localStorage.removeItem('aslenix_local_session'); listeners.forEach(l => l('SIGNED_OUT', null)); return { error: null }; },
+    async signInWithPassword({ email, password, remember = false }: { email: string; password: string; remember?: boolean }) { try { const session = await request('/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }); (remember ? localStorage : sessionStorage).setItem('aslenix_local_session', JSON.stringify(session)); (remember ? sessionStorage : localStorage).removeItem('aslenix_local_session'); listeners.forEach(l => l('SIGNED_IN', session)); return { data: { session, user: session.user }, error: null }; } catch (error) { return { data: { session: null, user: null }, error: error as Error }; } },
+    async signOut() { localStorage.removeItem('aslenix_local_session'); sessionStorage.removeItem('aslenix_local_session'); listeners.forEach(l => l('SIGNED_OUT', null)); return { error: null }; },
     async getSession() { return { data: { session: getSession() } }; },
     onAuthStateChange(listener: Listener) { listeners.add(listener); return { data: { subscription: { unsubscribe: () => { listeners.delete(listener); } } } }; },
+  },
+  admin: {
+    listUsers: () => request('/admin/users'),
+    createUser: (body: unknown) => request('/admin/users', { method: 'POST', body: JSON.stringify(body) }),
+    updateUser: (id: string, body: unknown) => request(`/admin/users/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+    deleteUser: (id: string) => request(`/admin/users/${id}`, { method: 'DELETE' }),
+  },
+  accounting: {
+    postJournalVoucher: (body: unknown) => request('/accounting/journal-vouchers', { method: 'POST', body: JSON.stringify(body) }),
   },
 };

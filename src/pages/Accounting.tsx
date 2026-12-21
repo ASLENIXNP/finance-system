@@ -70,6 +70,7 @@ const getInitialCOA = (): AccountItem[] => {
 };
 
 const DUMMY_SEED_JV_IDS = new Set(['jv-001', 'jv-002', 'jv-003']);
+const hasBalancedLines = (lines: JournalLineItem[]) => lines.length >= 2 && Math.round(lines.reduce((sum, line) => sum + Number(line.debit || 0), 0) * 100) === Math.round(lines.reduce((sum, line) => sum + Number(line.credit || 0), 0) * 100) && lines.reduce((sum, line) => sum + Number(line.debit || 0), 0) > 0;
 
 const getInitialJournals = (): JournalEntryRecord[] => {
   try {
@@ -148,8 +149,8 @@ export const Accounting: React.FC = () => {
           lines: (e.journal_entry_lines || []).map((l: any, idx: number) => ({
             id: l.id || idx + 1,
             accountId: l.account_id || '',
-            accountCode: l.chart_of_accounts?.code || '',
-            accountName: l.chart_of_accounts?.name || 'Account',
+            accountCode: l.account_code || l.chart_of_accounts?.code || '',
+            accountName: l.account_name || l.chart_of_accounts?.name || 'Unknown account',
             description: l.description || '',
             debit: Number(l.debit || 0),
             credit: Number(l.credit || 0),
@@ -250,13 +251,8 @@ export const Accounting: React.FC = () => {
       lines: [...jvLines],
     };
 
-    const updated = [newRecord, ...journals];
-    setJournals(updated);
-    localStorage.setItem(LOCAL_STORAGE_JOURNAL_KEY, JSON.stringify(updated));
-
-    // Sync to localDb
     try {
-      const payload = {
+      const saved = await localDb.accounting.postJournalVoucher({
         entry_no: newRecord.entry_no,
         entry_date: newRecord.entry_date,
         entry_date_bs: newRecord.entry_date_bs,
@@ -267,22 +263,13 @@ export const Accounting: React.FC = () => {
         is_balanced: true,
         status: 'Posted',
         source: 'Manual',
-        created_by: 'Super Admin',
-      };
-
-      const { data: dbEntry } = await localDb.from('journal_entries').insert([payload]).select().single();
-      if (dbEntry?.id) {
-        // Look up account IDs if available
-        const linePayloads = jvLines.map((l) => ({
-          entry_id: dbEntry.id,
-          description: l.description,
-          debit: Number(l.debit) || 0,
-          credit: Number(l.credit) || 0,
-        }));
-        await localDb.from('journal_entry_lines').insert(linePayloads);
-      }
+        lines: jvLines,
+      });
+      if (!saved?.id) throw new Error('Voucher was not saved');
+      await syncWithlocalDb();
     } catch (err) {
-      console.warn('localDb post notice:', err);
+      alert(err instanceof Error ? err.message : 'Unable to post journal voucher.');
+      return;
     }
 
     setNewJvModalOpen(false);
@@ -564,8 +551,8 @@ export const Accounting: React.FC = () => {
 
                     <div className="flex items-center gap-3 font-mono font-bold">
                       <span className="text-slate-600">Total: {formatNPR(jv.total_debit)}</span>
-                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
-                        <CheckCircle2 size={12} /> Balanced
+                      <span className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-md border ${hasBalancedLines(jv.lines) ? 'text-emerald-700 bg-emerald-50 border-emerald-200' : 'text-rose-700 bg-rose-50 border-rose-200'}`}>
+                        {hasBalancedLines(jv.lines) ? <CheckCircle2 size={12} /> : <AlertCircle size={12} />} {hasBalancedLines(jv.lines) ? 'Balanced' : jv.lines.length < 2 ? 'Lines Missing' : 'Unbalanced'}
                       </span>
                     </div>
                   </div>
@@ -587,7 +574,7 @@ export const Accounting: React.FC = () => {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
-                        {jv.lines.map((line, idx) => (
+                        {jv.lines.length === 0 ? <tr><td colSpan={4} className="px-5 py-5 text-center text-amber-700 bg-amber-50/50">No journal lines recorded. This voucher cannot be verified as balanced.</td></tr> : jv.lines.map((line, idx) => (
                           <tr key={idx} className="hover:bg-slate-50/40">
                             <td className="py-2 px-5 font-mono text-slate-500 font-bold">{line.accountCode}</td>
                             <td className="py-2 px-3">
@@ -605,6 +592,7 @@ export const Accounting: React.FC = () => {
                           </tr>
                         ))}
                       </tbody>
+                      {jv.lines.length > 0 && <tfoot><tr className="bg-slate-50 font-mono font-bold"><td colSpan={2} className="px-5 py-2.5">Line totals</td><td className="px-4 py-2.5 text-right">{formatNPR(jv.lines.reduce((s, l) => s + l.debit, 0))}</td><td className="px-4 py-2.5 text-right">{formatNPR(jv.lines.reduce((s, l) => s + l.credit, 0))}</td></tr></tfoot>}
                     </table>
                   </div>
                 </div>

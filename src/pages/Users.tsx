@@ -11,20 +11,28 @@ import {
   Shield,
   ShieldCheck,
   Users as UsersIcon,
+  UserPlus,
+  KeyRound,
+  Power,
 } from 'lucide-react';
 import { localDb } from '../lib/localDb';
 
 interface UserItem {
   id: string;
   name: string;
+  email: string;
   role: string;
   createdAt: string | null;
+  isActive: boolean;
+  revoked: boolean;
 }
 
 const roleLabels: Record<string, string> = {
   super_admin: 'Super Admin',
   admin: 'Admin',
+  finance_manager: 'Finance Manager',
   accountant: 'Accountant',
+  payroll_manager: 'Payroll Manager',
   billing_staff: 'Billing Staff',
   viewer: 'Viewer',
 };
@@ -44,24 +52,25 @@ const Users = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [roleFilter, setRoleFilter] = useState('All');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [showAdd, setShowAdd] = useState(false);
+  const [form, setForm] = useState({ full_name: '', email: '', password: '', role: 'viewer', is_active: true });
+  const [notice, setNotice] = useState<string | null>(null);
 
   const fetchUsers = useCallback(async () => {
     setLoading(true);
     setError(null);
 
     try {
-      const { data, error: queryError } = await localDb
-        .from('profiles')
-        .select('id, full_name, role, created_at')
-        .order('created_at', { ascending: false });
-
-      if (queryError) throw queryError;
+      const data = await localDb.admin.listUsers();
 
       setUsers((data ?? []).map((profile: any) => ({
         id: profile.id,
         name: profile.full_name,
+        email: profile.email,
         role: roleLabels[profile.role] ?? profile.role,
         createdAt: profile.created_at,
+        isActive: profile.is_active,
+        revoked: profile.access_revoked,
       })));
     } catch (fetchError) {
       console.error('Failed to load localDb profiles:', fetchError);
@@ -82,6 +91,7 @@ const Users = () => {
     return users.filter((user) => {
       const matchesSearch = !query ||
         user.name.toLowerCase().includes(query) ||
+        user.email.toLowerCase().includes(query) ||
         user.id.toLowerCase().includes(query) ||
         user.role.toLowerCase().includes(query);
       return matchesSearch && (roleFilter === 'All' || user.role === roleFilter);
@@ -98,6 +108,16 @@ const Users = () => {
       other: users.length - admins - financeStaff,
     };
   }, [users]);
+
+  const createUser = async (event: React.FormEvent) => {
+    event.preventDefault(); setError(null); setNotice(null);
+    try { await localDb.admin.createUser(form); setForm({ full_name: '', email: '', password: '', role: 'viewer', is_active: true }); setShowAdd(false); setNotice('User created successfully.'); await fetchUsers(); }
+    catch (e) { setError(e instanceof Error ? e.message : 'Unable to create user.'); }
+  };
+  const updateUser = async (user: UserItem, change: Record<string, unknown>) => {
+    try { await localDb.admin.updateUser(user.id, change); setNotice('User access updated.'); await fetchUsers(); }
+    catch (e) { setError(e instanceof Error ? e.message : 'Unable to update user.'); }
+  };
 
   const handleCopyId = async (id: string) => {
     try {
@@ -153,6 +173,7 @@ const Users = () => {
           <p className="text-slate-500 text-sm mt-1">Profiles loaded from the shared localDb database.</p>
         </div>
         <div className="flex items-center gap-3 w-full sm:w-auto">
+          <button type="button" onClick={() => setShowAdd(!showAdd)} className="flex items-center justify-center gap-2 px-4 py-2.5 btn-gradient rounded-xl font-bold text-sm cursor-pointer flex-1 sm:flex-none"><UserPlus size={16} /> Add User</button>
           <button
             type="button"
             onClick={() => void fetchUsers()}
@@ -173,6 +194,15 @@ const Users = () => {
           </button>
         </div>
       </div>
+
+      {showAdd && <form onSubmit={createUser} className="bg-white rounded-2xl border border-indigo-100 shadow-sm p-5 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+        <label className="text-xs font-bold text-slate-600">Full name<input required value={form.full_name} onChange={e => setForm({ ...form, full_name: e.target.value })} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" /></label>
+        <label className="text-xs font-bold text-slate-600">Email<input required type="email" value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" /></label>
+        <label className="text-xs font-bold text-slate-600">Temporary password<input required minLength={10} type="password" value={form.password} onChange={e => setForm({ ...form, password: e.target.value })} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" /></label>
+        <label className="text-xs font-bold text-slate-600">Role<select value={form.role} onChange={e => setForm({ ...form, role: e.target.value })} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm">{Object.entries(roleLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
+        <button className="rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-indigo-700">Create user</button>
+      </form>}
+      {notice && <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm font-medium text-emerald-700">{notice}</div>}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {metrics.map((metric) => {
@@ -243,19 +273,21 @@ const Users = () => {
               <tr>
                 <th className="px-6 py-3.5">Profile</th>
                 <th className="px-6 py-3.5">Assigned Role</th>
+                <th className="px-6 py-3.5">Status</th>
                 <th className="px-6 py-3.5">Profile Created</th>
+                <th className="px-6 py-3.5 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-slate-700">
               {loading ? (
                 <tr>
-                  <td colSpan={3} className="px-6 py-14 text-center text-slate-500">
+                  <td colSpan={5} className="px-6 py-14 text-center text-slate-500">
                     <span className="inline-flex items-center gap-2"><RefreshCw size={16} className="animate-spin" /> Loading localDb profiles...</span>
                   </td>
                 </tr>
               ) : !error && filteredUsers.length === 0 ? (
                 <tr>
-                  <td colSpan={3} className="px-6 py-14 text-center text-slate-500">
+                  <td colSpan={5} className="px-6 py-14 text-center text-slate-500">
                     <div className="flex flex-col items-center justify-center gap-2">
                       <div className="w-12 h-12 rounded-full bg-slate-100 flex items-center justify-center text-slate-400">
                         <UsersIcon size={24} />
@@ -279,6 +311,7 @@ const Users = () => {
                         </div>
                         <div>
                           <p className="font-semibold text-slate-900">{user.name}</p>
+                          <p className="text-xs text-slate-500">{user.email}</p>
                           <button
                             type="button"
                             onClick={() => void handleCopyId(user.id)}
@@ -297,9 +330,9 @@ const Users = () => {
                         {user.role}
                       </span>
                     </td>
-                    <td className="px-6 py-4 text-slate-500 text-xs">
-                      {user.createdAt ? new Date(user.createdAt).toLocaleString() : '—'}
-                    </td>
+                    <td className="px-6 py-4"><span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-bold ${user.isActive && !user.revoked ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`}>{user.isActive && !user.revoked ? 'Active' : 'Revoked'}</span></td>
+                    <td className="px-6 py-4 text-slate-500 text-xs">{user.createdAt ? new Date(user.createdAt).toLocaleString() : '—'}</td>
+                    <td className="px-6 py-4 text-right"><div className="inline-flex gap-2"><button type="button" onClick={() => { const password = window.prompt(`Set a new temporary password for ${user.name} (minimum 10 characters)`); if (password) void updateUser(user, { password }); }} className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-50" title="Reset password"><KeyRound size={14} /></button><button type="button" onClick={() => void updateUser(user, { is_active: !user.isActive, access_revoked: user.isActive })} className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-50" title={user.isActive ? 'Revoke access' : 'Reactivate access'}><Power size={14} /></button></div></td>
                   </tr>
                 ))
               )}

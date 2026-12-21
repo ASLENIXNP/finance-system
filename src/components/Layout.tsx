@@ -88,30 +88,12 @@ const Layout = () => {
   }, [location.pathname]);
 
   useEffect(() => {
-    // Check if superadmin/demo user is already stored locally
-    const localUser = localStorage.getItem('demo_user');
-    if (localUser) {
-      try {
-        const parsed = JSON.parse(localUser);
-        if (parsed?.email) {
-          setUserEmail(parsed.email);
-        }
-      } catch {
-        // continue to check localDb session
-      }
-    }
-
     // Get current session
     localDb.auth.getSession().then(({ data: { session } }) => {
       setHasCloudSession(Boolean(session?.user));
       if (session?.user) {
         setUserEmail(session.user.email || null);
-      } else {
-        const existingLocal = localStorage.getItem('demo_user');
-        if (!existingLocal) {
-          navigate('/login');
-        }
-      }
+      } else navigate('/login');
     });
 
     // Listen for auth changes
@@ -119,19 +101,14 @@ const Layout = () => {
       setHasCloudSession(Boolean(session?.user));
       if (session?.user) {
         setUserEmail(session.user.email || null);
-      } else {
-        const existingLocal = localStorage.getItem('demo_user');
-        if (!existingLocal) {
-          navigate('/login');
-        }
-      }
+      } else navigate('/login');
     });
 
     return () => { subscription.unsubscribe(); };
   }, [navigate]);
 
   const handleLogout = async () => {
-    localStorage.removeItem('demo_user');
+    sessionStorage.removeItem('aslenix_user');
     try {
       await localDb.auth.signOut();
     } catch {

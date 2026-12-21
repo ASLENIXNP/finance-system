@@ -13,16 +13,13 @@ import {
 } from 'lucide-react';
 import { localDb } from '../lib/localDb';
 
-const SUPERADMIN_EMAIL = import.meta.env.VITE_SUPERADMIN_EMAIL || 'aslenixtech@gmail.com';
-const SUPERADMIN_PW = import.meta.env.VITE_SUPERADMIN_PASSWORD || 'aslenix@3212';
-
 const Login = () => {
   const navigate = useNavigate();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [capsLockActive, setCapsLockActive] = useState(false);
-  const [rememberMe, setRememberMe] = useState(true);
+  const [rememberMe, setRememberMe] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -38,64 +35,22 @@ const Login = () => {
     setError(null);
 
     const inputEmail = email.trim().toLowerCase();
-    const inputPassword = password.trim();
-
-    const isSuperAdminEmail =
-      inputEmail === 'aslenixtech@gmail.com' ||
-      inputEmail === SUPERADMIN_EMAIL.toLowerCase() ||
-      inputEmail === 'admin' ||
-      inputEmail === 'superadmin';
-
-    const isSuperAdminPassword =
-      inputPassword === 'aslenix@3212' ||
-      inputPassword === 'aslenix3212' ||
-      inputPassword === SUPERADMIN_PW;
-
-    const isSuperAdmin = isSuperAdminEmail && isSuperAdminPassword;
-
-    // Fast-path for Super Admin: instant access even if localDb is offline or fails to fetch
-    if (isSuperAdmin) {
-      localStorage.setItem('demo_user', JSON.stringify({
-        id: 'superadmin-master-id',
-        email: 'aslenixtech@gmail.com',
-        role: 'super_admin',
-        full_name: 'Super Admin',
-        remember: rememberMe,
-      }));
-
-      // Non-blocking background session attempt (try entered password, then alternate)
-      void (async () => {
-        const candidates = Array.from(new Set([inputPassword, 'aslenix@3212', 'aslenix3212']));
-        for (const candidate of candidates) {
-          try {
-            const { data, error: bgErr } = await localDb.auth.signInWithPassword({
-              email: 'aslenixtech@gmail.com',
-              password: candidate,
-            });
-            if (!bgErr && data?.session) break;
-          } catch {
-            // Ignore offline network error
-          }
-        }
-      })();
-
-      navigate('/');
-      return;
-    }
+    const inputPassword = password;
+    if (!inputEmail || !inputPassword) { setError('Enter both your email address and password.'); setLoading(false); return; }
 
     try {
       const { data, error: authError } = await localDb.auth.signInWithPassword({
         email: inputEmail,
         password: inputPassword,
+        remember: rememberMe,
       });
 
       if (!authError && data.user) {
-        localStorage.setItem('demo_user', JSON.stringify({
+        sessionStorage.setItem('aslenix_user', JSON.stringify({
           id: data.user.id,
           email: data.user.email,
-          role: 'super_admin',
-          full_name: 'Super Admin',
-          remember: rememberMe,
+          role: data.user.user_metadata?.role,
+          full_name: data.user.user_metadata?.full_name,
         }));
         navigate('/');
         return;
@@ -105,7 +60,7 @@ const Login = () => {
     } catch (err: any) {
       const msg = String(err?.message || '');
       if (msg.toLowerCase().includes('failed to fetch') || msg.toLowerCase().includes('network')) {
-        setError('Unable to connect to localDb server. Please verify your internet connection or use the Super Admin credentials.');
+        setError('Unable to connect to the authentication server. Please verify your connection and try again.');
       } else {
         setError(msg || 'Invalid email or password. Please try again.');
       }
