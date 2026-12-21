@@ -1166,6 +1166,48 @@ button[type="submit"]:not(.btn-danger):not(.btn-secondary):not(.text-rose-600):n
 .payroll-data-row:hover .payroll-net-cell { background: #dcfce7; }
 .payroll-actions-cell { min-width: 162px; }
 
+/* Financial reports: a restrained, print-friendly statement system. */
+.reports-workspace { --report-ink: #16213e; --report-line: #dce4f2; --report-accent: #4f46e5; }
+.reports-hero {
+  position: relative; overflow: hidden; padding: 1.45rem 1.6rem; border: 1px solid rgba(219, 228, 244, .95);
+  border-radius: 1.35rem; background: linear-gradient(110deg, #ffffff 0%, #f7f9ff 68%, #f4f0ff 100%);
+  box-shadow: 0 12px 35px rgba(41, 56, 89, .055);
+}
+.reports-hero::after { content: ''; position: absolute; right: -90px; top: -115px; width: 260px; height: 260px; border-radius: 999px; background: radial-gradient(circle, rgba(129, 140, 248, .15), transparent 68%); pointer-events: none; }
+.reports-hero > * { position: relative; z-index: 1; }
+.reports-hero-icon { display: inline-flex; align-items: center; justify-content: center; width: 2.25rem; height: 2.25rem; border-radius: .8rem; color: #4338ca; background: linear-gradient(135deg, #e0e7ff, #f3e8ff); border: 1px solid #d9dcff; }
+.reports-secondary-action, .reports-primary-action { min-height: 42px; box-shadow: 0 4px 13px rgba(30, 41, 59, .06); }
+.reports-primary-action { box-shadow: 0 8px 18px rgba(99, 102, 241, .2); }
+.reports-tabs { overflow-x: auto; scrollbar-width: thin; scrollbar-color: #c7d2fe transparent; }
+.reports-tabs button { white-space: nowrap; flex: 0 0 auto; }
+.reports-tabs button[class*="bg-gradient"] { box-shadow: 0 5px 12px rgba(99, 102, 241, .13); }
+.report-statement, .report-table-card { box-shadow: 0 16px 35px rgba(31, 41, 55, .045); }
+.statement-letterhead { position: relative; }
+.statement-letterhead::before { content: ''; position: absolute; left: 0; bottom: -1px; height: 2px; width: 84px; background: linear-gradient(90deg, #4f46e5, #a855f7); border-radius: 2px; }
+.vat-statement { background: linear-gradient(180deg, #fff 0%, #fbfcff 100%); }
+.vat-summary-card { position: relative; overflow: hidden; min-height: 205px; box-shadow: inset 0 1px 0 rgba(255,255,255,.8); }
+.vat-summary-card::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 3px; }
+.vat-output { background: linear-gradient(145deg, #fafaff, #f6f4ff) !important; border-color: #dfdcff !important; }
+.vat-output::before { background: linear-gradient(90deg, #6366f1, #a855f7); }
+.vat-input { background: linear-gradient(145deg, #f8fffc, #f0fdf7) !important; border-color: #ccefdc !important; }
+.vat-input::before { background: linear-gradient(90deg, #059669, #34d399); }
+.vat-settlement { position: relative; overflow: hidden; background: linear-gradient(115deg, #111827 0%, #172554 70%, #312e81 100%) !important; border-color: #1e293b !important; box-shadow: 0 16px 27px rgba(30, 41, 59, .2); }
+.vat-settlement::after { content: ''; position: absolute; right: -25px; bottom: -85px; width: 220px; height: 220px; border: 28px solid rgba(165,180,252,.13); border-radius: 999px; }
+.vat-settlement > * { position: relative; z-index: 1; }
+.report-table-header { background: linear-gradient(105deg, #fafcff, #f5f3ff) !important; }
+.report-table-card table { font-variant-numeric: tabular-nums; }
+.report-table-card thead tr { background: #f8fafc !important; }
+.report-table-card thead th { color: #475569; letter-spacing: .055em; }
+.report-table-card tbody tr { transition: background-color 160ms ease; }
+.report-table-card tfoot tr { background: linear-gradient(90deg, #172554, #312e81) !important; }
+.balance-statement > div:last-child > div { box-shadow: 0 8px 22px rgba(30, 41, 59, .04); }
+@media print {
+  .reports-workspace { padding: 0 !important; }
+  .reports-hero { border: 0; box-shadow: none; padding: 0 0 10mm; background: white; }
+  .report-statement, .report-table-card { box-shadow: none; }
+  .vat-settlement { background: #172554 !important; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+}
+
 .payroll-col-employee { width: 285px; }
 .payroll-col-day { width: 76px; }
 .payroll-col-money { width: 118px; }

@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { 
-  Printer, Download, FileBarChart2, Landmark, ReceiptText, ShieldCheck
+  Printer, Download, FileBarChart2
 } from 'lucide-react';
 import { 
   formatNepaliDate 
@@ -17,6 +17,15 @@ type ReportCategory =
   | 'balance_sheet' 
   | 'customer_aging' 
   | 'cash_book';
+
+type TdsRow = {
+  section: string;
+  description: string;
+  rate: number;
+  gross: number;
+  amount: number;
+  deposited: boolean;
+};
 
 export const Reports: React.FC = () => {
   const companySettings = getStoredCompanySettings();
@@ -126,7 +135,7 @@ export const Reports: React.FC = () => {
 
   // These summaries deliberately use the same persisted records as the registers.
   // They replace the former illustrative TDS and balance-sheet figures.
-  const tdsRows = useMemo(() => expenses
+  const tdsRows = useMemo<TdsRow[]>(() => expenses
     .filter((expense: any) => expense.tds_applicable || Number(expense.tds_amount) > 0)
     .map((expense: any) => ({
       section: expense.tds_section || 'TDS',
@@ -140,7 +149,7 @@ export const Reports: React.FC = () => {
   const balanceSheet = useMemo(() => {
     const receivables = activeInvoices.reduce((sum: number, invoice: any) => sum + (Number(invoice.balance_due) || 0), 0);
     const collected = activeInvoices.reduce((sum: number, invoice: any) => sum + (Number(invoice.amount_paid) || 0), 0);
-    const tdsPayable = tdsRows.filter((row) => !row.deposited).reduce((sum, row) => sum + row.amount, 0);
+    const tdsPayable = tdsRows.filter((row: TdsRow) => !row.deposited).reduce((sum: number, row: TdsRow) => sum + row.amount, 0);
     const liabilities = vatReturn.netVatPayable + tdsPayable;
     // The app does not yet maintain a chart-of-accounts cash ledger. Display only
     // balances that can be evidenced by current operational records.
@@ -627,12 +636,12 @@ export const Reports: React.FC = () => {
                   <span>{formatNPR(balanceSheet.receivables)}</span>
                 </div>
                 <div className="flex justify-between pl-3 text-slate-600">
-                  <span>Eligible Input VAT Credit:</span>
+                  <span>Input VAT This Period (informational):</span>
                   <span>{formatNPR(vatReturn.inputVat)}</span>
                 </div>
                 <div className="pt-2 border-t border-slate-200 flex justify-between font-bold font-sans text-sm text-slate-950">
                   <span>TOTAL ASSETS:</span>
-                  <span className="font-mono text-base font-black text-blue-700">{formatNPR(balanceSheet.assets + vatReturn.inputVat)}</span>
+                  <span className="font-mono text-base font-black text-blue-700">{formatNPR(balanceSheet.assets)}</span>
                 </div>
               </div>
             </div>
