@@ -2204,9 +2204,10 @@ const Payroll = () => {
               <button
                 type="button"
                 onClick={() => void handleGeneratePayrollPdf()}
-                disabled={periodPayrollRecords.length === 0}
-                title={`Download one combined payroll PDF for ${selectedMonth} ${selectedYear}`}
-                className="flex items-center gap-1.5 px-3.5 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white text-xs font-semibold rounded-xl border border-emerald-700 transition-all cursor-pointer shadow-sm hover:shadow-md"
+                title={periodPayrollRecords.length > 0
+                  ? `Download one combined payroll PDF for ${selectedMonth} ${selectedYear}`
+                  : `No saved payroll records are available for ${selectedMonth} ${selectedYear}`}
+                className="flex items-center gap-1.5 px-3.5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-xl border border-emerald-700 transition-all cursor-pointer shadow-sm hover:shadow-md"
               >
                 <Download size={14} />
                 <span>Generate Payroll PDF</span>
