@@ -45,6 +45,7 @@ import { EmployeeIdCard } from '../components/EmployeeIdCard';
 import { localDb } from '../lib/localDb';
 import { notify } from '../lib/notifications';
 import { getStoredCompanySettings } from './CompanySettings';
+import { jsPDF } from 'jspdf';
 
 export interface Employee {
   id: string;
@@ -276,6 +277,20 @@ const monthsList = [
 
 const formatNPR = (amount: number) => {
   return `रु. ${amount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+};
+
+const loadImageDataUrl = async (url: string): Promise<string | null> => {
+  try {
+    const response = await fetch(url);
+    if (!response.ok) return null;
+    const blob = await response.blob();
+    return await new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(blob);
+    });
+  } catch { return null; }
 };
 
 const numberToWordsNepali = (num: number): string => {
@@ -881,6 +896,117 @@ const Payroll = () => {
       a.employee_name.trim().localeCompare(b.employee_name.trim(), 'en', { sensitivity: 'base' })
     );
   }, [payrollRecords, selectedMonth, selectedYear]);
+
+  const handleGeneratePayrollPdf = async () => {
+    if (periodPayrollRecords.length === 0) {
+      notify.warning(`There are no saved payroll records for ${selectedMonth} ${selectedYear}. Generate or save payroll records before exporting the report.`);
+      return;
+    }
+
+    const document = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4', compress: true });
+    const pageWidth = 297;
+    const pageHeight = 210;
+    const margin = 10;
+    const columns = [
+      { label: 'Employee', width: 28, value: (r: PayrollRecord) => r.employee_name },
+      { label: 'Code', width: 13, value: (r: PayrollRecord) => r.employee_code },
+      { label: 'Department', width: 17, value: (r: PayrollRecord) => r.department },
+      { label: 'Designation', width: 20, value: (r: PayrollRecord) => r.designation },
+      { label: 'Fixed Salary', width: 18, value: (r: PayrollRecord) => r.fixed_salary.toFixed(2) },
+      { label: 'Working', width: 11, value: (r: PayrollRecord) => String(r.total_working_days) },
+      { label: 'Present', width: 11, value: (r: PayrollRecord) => String(r.present_days) },
+      { label: 'Late', width: 9, value: (r: PayrollRecord) => String(r.late_arrivals) },
+      { label: 'Absent', width: 11, value: (r: PayrollRecord) => String(r.absent_days) },
+      { label: 'Effective', width: 12, value: (r: PayrollRecord) => String(r.effective_days) },
+      { label: 'Allowances', width: 16, value: (r: PayrollRecord) => r.bonus_allowance.toFixed(2) },
+      { label: 'Deductions', width: 15, value: (r: PayrollRecord) => r.deductions.toFixed(2) },
+      { label: 'TDS', width: 13, value: (r: PayrollRecord) => r.tds_amount.toFixed(2) },
+      { label: 'Net Salary', width: 20, value: (r: PayrollRecord) => r.net_salary.toFixed(2) },
+    ];
+    const truncate = (text: string, width: number) => {
+      const safe = String(text || '-');
+      return document.getTextWidth(safe) <= width - 2 ? safe : `${safe.slice(0, Math.max(1, Math.floor((width - 4) / 1.6)))}...`;
+    };
+    const company = getStoredCompanySettings();
+    const logo = await loadImageDataUrl(company.logo_url || '/logo.png');
+    const drawHeader = (pageNumber: number) => {
+      document.setFillColor(15, 23, 42);
+      document.rect(0, 0, pageWidth, 32, 'F');
+      if (logo) {
+        try { document.addImage(logo, 'PNG', margin, 6, 18, 18); } catch { /* branded text remains available */ }
+      }
+      document.setTextColor(255, 255, 255);
+      document.setFont('helvetica', 'bold');
+      document.setFontSize(14);
+      document.text(company.company_name || 'ASLENIX FINANCE', logo ? 32 : margin, 13);
+      document.setFont('helvetica', 'normal');
+      document.setFontSize(7);
+      document.text(`${company.address || ''}  |  PAN/VAT: ${company.pan_vat_no || company.pan_number || 'N/A'}  |  ${company.phone || ''}`, logo ? 32 : margin, 18);
+      document.setFont('helvetica', 'bold');
+      document.setFontSize(11);
+      document.text('COMBINED PAYROLL REPORT', pageWidth - margin, 12, { align: 'right' });
+      document.setFont('helvetica', 'normal');
+      document.setFontSize(8);
+      document.text(`Period: ${selectedMonth} ${selectedYear} BS`, pageWidth - margin, 18, { align: 'right' });
+      document.text(`Generated: ${new Date().toLocaleDateString()}  |  Page ${pageNumber}`, pageWidth - margin, 23, { align: 'right' });
+    };
+    const drawTableHeader = (y: number) => {
+      let x = margin;
+      document.setFillColor(226, 232, 240);
+      document.rect(margin, y, pageWidth - margin * 2, 7, 'F');
+      document.setDrawColor(203, 213, 225);
+      document.setTextColor(51, 65, 85);
+      document.setFont('helvetica', 'bold');
+      document.setFontSize(5.9);
+      columns.forEach(column => { document.rect(x, y, column.width, 7); document.text(column.label, x + 1, y + 4.4); x += column.width; });
+      return y + 7;
+    };
+    const footer = (pageNumber: number) => {
+      document.setTextColor(100, 116, 139);
+      document.setFont('helvetica', 'normal');
+      document.setFontSize(6.5);
+      document.text('ASLENIX Finance - Confidential payroll report', margin, pageHeight - 6);
+      document.text(`Page ${pageNumber}`, pageWidth - margin, pageHeight - 6, { align: 'right' });
+    };
+
+    let pageNumber = 1;
+    drawHeader(pageNumber);
+    let y = drawTableHeader(38);
+    document.setFont('helvetica', 'normal');
+    document.setFontSize(6.2);
+    periodPayrollRecords.forEach((record, index) => {
+      if (y + 6 > pageHeight - 16) {
+        footer(pageNumber);
+        document.addPage(); pageNumber += 1; drawHeader(pageNumber); y = drawTableHeader(38);
+      }
+      let x = margin;
+      if (index % 2 === 1) { document.setFillColor(248, 250, 252); document.rect(margin, y, pageWidth - margin * 2, 6, 'F'); }
+      document.setDrawColor(226, 232, 240); document.setTextColor(30, 41, 59);
+      columns.forEach((column, columnIndex) => {
+        document.rect(x, y, column.width, 6);
+        const value = truncate(column.value(record), column.width);
+        const align = columnIndex >= 4 ? 'right' : 'left';
+        document.text(value, align === 'right' ? x + column.width - 1 : x + 1, y + 3.9, { align });
+        x += column.width;
+      });
+      y += 6;
+    });
+    if (y + 13 > pageHeight - 16) { footer(pageNumber); document.addPage(); pageNumber += 1; drawHeader(pageNumber); y = 38; }
+    const total = (key: keyof PayrollRecord) => periodPayrollRecords.reduce((sum, row) => sum + (Number(row[key]) || 0), 0);
+    document.setFillColor(236, 253, 245); document.rect(margin, y, pageWidth - margin * 2, 12, 'F');
+    document.setDrawColor(110, 231, 183); document.rect(margin, y, pageWidth - margin * 2, 12);
+    document.setTextColor(6, 78, 59); document.setFont('helvetica', 'bold'); document.setFontSize(7.5);
+    document.text(`Totals - Employees: ${periodPayrollRecords.length}`, margin + 2, y + 4.5);
+    document.setFontSize(6.8);
+    document.text(`Fixed Salary: NPR ${total('fixed_salary').toFixed(2)}`, margin + 2, y + 9);
+    document.text(`Allowances: NPR ${total('bonus_allowance').toFixed(2)}`, margin + 58, y + 9);
+    document.text(`Deductions: NPR ${total('deductions').toFixed(2)}`, margin + 111, y + 9);
+    document.text(`TDS: NPR ${total('tds_amount').toFixed(2)}`, margin + 165, y + 9);
+    document.setFontSize(8); document.text(`Net Payroll Payable: NPR ${total('net_salary').toFixed(2)}`, pageWidth - margin - 2, y + 9, { align: 'right' });
+    footer(pageNumber);
+    document.save(`aslenix_combined_payroll_${selectedMonth.toLowerCase()}_${selectedYear}.pdf`);
+    notify.success(`The combined payroll PDF for ${selectedMonth} ${selectedYear} has been downloaded. You can print it from your PDF viewer.`, 'Payroll PDF generated');
+  };
 
   const displayedPayroll = useMemo(() => {
     return periodPayrollRecords.filter(record => {
@@ -2073,6 +2199,17 @@ const Payroll = () => {
               >
                 <Printer size={14} />
                 <span>Print Payroll Register</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void handleGeneratePayrollPdf()}
+                disabled={periodPayrollRecords.length === 0}
+                title={`Download one combined payroll PDF for ${selectedMonth} ${selectedYear}`}
+                className="flex items-center gap-1.5 px-3.5 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white text-xs font-semibold rounded-xl border border-emerald-700 transition-all cursor-pointer shadow-sm hover:shadow-md"
+              >
+                <Download size={14} />
+                <span>Generate Payroll PDF</span>
               </button>
             </div>
           </div>
