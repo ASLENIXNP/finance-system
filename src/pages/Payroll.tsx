@@ -43,6 +43,7 @@ import { NepaliDatePicker } from '../components/NepaliDatePicker';
 import { NEPALI_MONTHS, formatNepaliDate, getTodayBsDate, parseToNepaliDate } from '../lib/nepaliDate';
 import { EmployeeIdCard } from '../components/EmployeeIdCard';
 import { localDb } from '../lib/localDb';
+import { notify } from '../lib/notifications';
 import { getStoredCompanySettings } from './CompanySettings';
 
 export interface Employee {
@@ -1106,7 +1107,7 @@ const Payroll = () => {
     }
     const selectedEmp = employees.find(e => e.id === salaryFormData.employee_id);
     if (!selectedEmp) {
-      alert('Please select a valid employee.');
+      notify.warning('Select a valid employee before saving payroll details.');
       return;
     }
 
@@ -1115,11 +1116,11 @@ const Payroll = () => {
     const absentDays = Number(salaryFormData.absent_days);
     const lateArrivals = Number(salaryFormData.late_arrivals);
     if (!Number.isFinite(workingDays) || workingDays <= 0 || !Number.isFinite(presentDays) || presentDays < 0 || !Number.isFinite(absentDays) || absentDays < 0 || !Number.isInteger(lateArrivals) || lateArrivals < 0) {
-      alert('Enter valid non-negative attendance values. Late arrivals must be a whole number.');
+      notify.warning('Enter valid non-negative attendance values. Late arrivals must be a whole number.');
       return;
     }
     if (presentDays > workingDays || presentDays + absentDays > workingDays) {
-      alert('Present days plus absent days cannot exceed working days.');
+      notify.warning('Present days plus absent days cannot exceed the total working days.');
       return;
     }
 
@@ -1259,7 +1260,7 @@ const Payroll = () => {
       e.preventDefault();
     }
     if (!employeeFormData.name || !employeeFormData.designation) {
-      alert('Name and designation are required.');
+      notify.warning('Enter the employee name and designation.');
       return;
     }
 
@@ -1269,7 +1270,7 @@ const Payroll = () => {
     if (editingEmployeeId) {
       const existingEmployee = employees.find(emp => emp.id === editingEmployeeId);
       if (!existingEmployee) {
-        alert('The employee profile could not be found. Refresh the page and try again.');
+        notify.error('The employee profile could not be found. Refresh the page and try again.');
         return;
       }
       const updatedEmployee: Employee = {

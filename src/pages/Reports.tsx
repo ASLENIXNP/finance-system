@@ -398,16 +398,20 @@ export const Reports: React.FC = () => {
           </div>
 
           {/* Net Settlement Result */}
-          <div className="vat-settlement p-6 rounded-2xl border-2 border-slate-900 bg-slate-900 text-white flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+          <div className={`vat-settlement p-6 rounded-2xl border flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 ${
+            vatReturn.netVatPayable > 0
+              ? 'border-amber-200 bg-amber-50'
+              : 'border-emerald-200 bg-emerald-50'
+          }`}>
             <div>
-              <span className="text-xs uppercase tracking-wider text-slate-400 font-bold">NET VAT POSITION (D - H)</span>
-              <h4 className="text-xl font-bold mt-0.5">
+              <span className={`text-xs uppercase tracking-wider font-bold ${vatReturn.netVatPayable > 0 ? 'text-amber-700' : 'text-emerald-700'}`}>NET VAT POSITION (D - H)</span>
+              <h4 className="text-xl font-bold mt-0.5 text-slate-900">
                 {vatReturn.netVatPayable > 0 ? 'Net VAT Payable to Government of Nepal' : 'Excess VAT Credit (Carried Forward)'}
               </h4>
-              <p className="text-xs text-slate-400 mt-1">Due by the 25th of the following Nepali month under VAT Act 2052.</p>
+              <p className="text-xs text-slate-600 mt-1">Due by the 25th of the following Nepali month under VAT Act 2052.</p>
             </div>
             <div className="text-right">
-              <span className="font-mono text-3xl font-black text-emerald-400">
+              <span className={`font-mono text-3xl font-black ${vatReturn.netVatPayable > 0 ? 'text-amber-700' : 'text-emerald-700'}`}>
                 {formatNPR(vatReturn.netVatPayable > 0 ? vatReturn.netVatPayable : vatReturn.netVatCredit)}
               </span>
             </div>

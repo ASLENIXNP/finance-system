@@ -19,6 +19,7 @@ import {
 import ConfirmModal from '../components/ConfirmModal';
 import SlideToDelete from '../components/SlideToDelete';
 import { localDb } from '../lib/localDb';
+import { notify } from '../lib/notifications';
 import { getTodayBsDate } from '../lib/nepaliDate';
 
 interface Product {
@@ -258,7 +259,7 @@ const Products = () => {
       resetForm();
       setIsModalOpen(false);
     } catch (error: any) {
-      alert(error.message || 'Error saving item');
+      notify.error(error.message || 'The product or service could not be saved. Please review the details and try again.');
     } finally {
       setIsSubmitting(false);
     }

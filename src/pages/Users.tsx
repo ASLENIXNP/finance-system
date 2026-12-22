@@ -17,6 +17,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { localDb } from '../lib/localDb';
+import { notify } from '../lib/notifications';
 import ConfirmModal from '../components/ConfirmModal';
 
 interface UserItem {
@@ -77,9 +78,10 @@ const Users = () => {
       })));
     } catch (fetchError) {
       console.error('Failed to load user directory:', fetchError);
-      setError(fetchError instanceof Error
+      const message = fetchError instanceof Error
         ? fetchError.message
-        : 'Unable to load user profiles. Please try again.');
+        : 'The user directory could not be loaded. Please try again.';
+      setError(message);
     } finally {
       setLoading(false);
     }
@@ -114,17 +116,17 @@ const Users = () => {
 
   const createUser = async (event: React.FormEvent) => {
     event.preventDefault(); setError(null); setNotice(null);
-    try { await localDb.admin.createUser(form); setForm({ full_name: '', email: '', password: '', role: 'viewer', is_active: true }); setShowAdd(false); setNotice('User created successfully.'); await fetchUsers(); }
-    catch (e) { setError(e instanceof Error ? e.message : 'Unable to create user.'); }
+    try { await localDb.admin.createUser(form); setForm({ full_name: '', email: '', password: '', role: 'viewer', is_active: true }); setShowAdd(false); setNotice('User created successfully.'); notify.success('The new user is now available in the directory.'); await fetchUsers(); }
+    catch (e) { const message = e instanceof Error ? e.message : 'The user could not be created. Please review the details and try again.'; setError(message); notify.error(message, 'User was not created'); }
   };
   const updateUser = async (user: UserItem, change: Record<string, unknown>) => {
-    try { await localDb.admin.updateUser(user.id, change); setNotice('User access updated.'); await fetchUsers(); }
-    catch (e) { setError(e instanceof Error ? e.message : 'Unable to update user.'); }
+    try { await localDb.admin.updateUser(user.id, change); setNotice('User access updated.'); notify.success(`${user.name}'s access has been updated.`); await fetchUsers(); }
+    catch (e) { const message = e instanceof Error ? e.message : 'The user access could not be updated. Please try again.'; setError(message); notify.error(message, 'User access was not updated'); }
   };
   const deleteUser = async () => {
     if (!userToDelete) return;
-    try { await localDb.admin.deleteUser(userToDelete.id); setNotice(`${userToDelete.name} was removed from the directory.`); await fetchUsers(); }
-    catch (e) { setError(e instanceof Error ? e.message : 'Unable to delete user.'); throw e; }
+    try { await localDb.admin.deleteUser(userToDelete.id); setNotice(`${userToDelete.name} was removed from the directory.`); notify.success(`${userToDelete.name} was removed from the directory.`); await fetchUsers(); }
+    catch (e) { const message = e instanceof Error ? e.message : 'The user could not be removed. Please try again.'; setError(message); notify.error(message, 'User was not removed'); throw e; }
   };
 
   const handleCopyId = async (id: string) => {

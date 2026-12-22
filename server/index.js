@@ -16,7 +16,15 @@ const roles = new Set(['super_admin', 'admin', 'finance_manager', 'accountant', 
 app.use(cors());
 app.use(express.json({ limit: '2mb' }));
 
-const fail = (res, error, status = 400) => res.status(status).json({ error: error instanceof Error ? error.message : error });
+const fail = (res, error, status = 400) => {
+  // Expected validation and authorization messages are safe to show. Never
+  // expose database driver errors, SQL details, or stack traces to clients.
+  if (error instanceof Error) {
+    console.error(`API ${status} error:`, error);
+    return res.status(status).json({ error: status >= 500 ? 'The requested operation could not be completed. Please try again shortly.' : 'Please review the information and try again.' });
+  }
+  return res.status(status).json({ error: String(error) });
+};
 const auth = async (req, res, next) => {
   try {
     const token = req.headers.authorization?.replace(/^Bearer\s+/i, '');

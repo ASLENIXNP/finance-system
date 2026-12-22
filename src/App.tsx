@@ -1,6 +1,7 @@
 import { lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import Layout from './components/Layout';
+import NotificationCenter from './components/NotificationCenter';
 
 const Dashboard = lazy(() => import('./pages/Dashboard'));
 const InvoiceCreate = lazy(() => import('./pages/InvoiceCreate'));
@@ -28,6 +29,7 @@ const PageLoading = () => (
 function App() {
   return (
     <BrowserRouter>
+      <NotificationCenter />
       <Suspense fallback={<PageLoading />}>
         <Routes>
           <Route path="/login" element={<Login />} />

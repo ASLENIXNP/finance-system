@@ -1,6 +1,9 @@
 type Filter = Record<string, unknown>;
 type Response = { data: any; error: Error | null };
-const API = import.meta.env.VITE_API_URL || 'http://localhost:3001/api';
+// Use the same-origin Vite proxy in development. This prevents browser CORS
+// and localhost-resolution failures while retaining VITE_API_URL for deployed
+// environments that provide an explicit API origin.
+const API = import.meta.env.VITE_API_URL || '/api';
 
 type Session = { access_token?: string; user?: any; expires_at?: number };
 type Listener = (event: string, session: Session | null) => void;
@@ -46,7 +49,15 @@ const getSession = (): Session | null => {
 async function request(path: string, init?: RequestInit): Promise<any> {
   const session = getSession(); const headers = new Headers(init?.headers);
   headers.set('Content-Type', 'application/json'); if (session?.access_token) headers.set('Authorization', `Bearer ${session.access_token}`);
-  const response = await fetch(`${API}${path}`, { ...init, headers });
+  let response: globalThis.Response;
+  try {
+    response = await fetch(`${API}${path}`, { ...init, headers });
+  } catch (error) {
+    if (error instanceof TypeError && /fetch/i.test(error.message)) {
+      throw new Error('The ASLENIX service cannot be reached. Check your connection and try again.');
+    }
+    throw error;
+  }
   if (!response.ok) {
     const message = (await response.json().catch(() => ({}))).error || `Database request failed (${response.status})`;
     if (response.status === 401 && path !== '/auth/login') clearSession('TOKEN_EXPIRED');

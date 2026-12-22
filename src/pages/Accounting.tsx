@@ -14,6 +14,7 @@ import {
   X
 } from 'lucide-react';
 import { localDb } from '../lib/localDb';
+import { notify } from '../lib/notifications';
 import { NepaliDatePicker } from '../components/NepaliDatePicker';
 import { 
   toBsDateString, 
@@ -222,12 +223,12 @@ export const Accounting: React.FC = () => {
     e.preventDefault();
 
     if (!isJvBalanced) {
-      alert('Total debits must equal total credits before posting. (Double-entry balancing rule)');
+      notify.warning('Total debits must equal total credits before the voucher can be posted.');
       return;
     }
 
     if (!jvDescription.trim()) {
-      alert('Please enter a narration/description for this voucher.');
+      notify.warning('Enter a narration for this journal voucher before posting.');
       return;
     }
 
@@ -268,7 +269,7 @@ export const Accounting: React.FC = () => {
       if (!saved?.id) throw new Error('Voucher was not saved');
       await syncWithlocalDb();
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Unable to post journal voucher.');
+      notify.error(err instanceof Error ? err.message : 'The journal voucher could not be posted. Please review the entries and try again.');
       return;
     }
 

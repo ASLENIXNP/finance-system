@@ -24,6 +24,7 @@ import {
   X
 } from 'lucide-react';
 import { localDb } from '../lib/localDb';
+import { notify } from '../lib/notifications';
 import { NepaliDatePicker } from '../components/NepaliDatePicker';
 import { 
   bsToAdDate, 
@@ -547,12 +548,12 @@ export const InvoiceCreate: React.FC = () => {
     if (e) e.preventDefault();
 
     if (!customerInfo.name.trim()) {
-      alert('Please enter or select a customer name.');
+      notify.warning('Select an existing customer or enter the customer name before saving the invoice.');
       return;
     }
 
     if (items.some((it) => !it.name.trim() || it.rate < 0 || it.qty <= 0)) {
-      alert('Please ensure all items have a valid name, positive quantity, and rate.');
+      notify.warning('Each invoice item needs a description, a quantity greater than zero, and a valid rate.');
       return;
     }
 
@@ -576,11 +577,11 @@ export const InvoiceCreate: React.FC = () => {
     const totalPaid = Math.max(0, Number(advancePaymentAmount) || 0);
     const additionalAdvance = Math.max(0, totalPaid - previouslyRecordedAmount);
     if (totalPaid < previouslyRecordedAmount) {
-      alert('The recorded advance cannot be reduced here. Please use a payment reversal or credit note for an adjustment.');
+      notify.warning('Recorded advances cannot be reduced here. Use a payment reversal or credit note to make an adjustment.');
       return;
     }
     if (totalPaid > taxBreakdown.grandTotal) {
-      alert('The advance received cannot be greater than the invoice grand total.');
+      notify.warning('The advance received cannot exceed the invoice total.');
       return;
     }
     const newInvoice: StoredInvoice = {
@@ -717,12 +718,12 @@ export const InvoiceCreate: React.FC = () => {
     if (!selectedInvoiceForPayment) return;
     const payAmt = Number(paymentAmount) || 0;
     if (payAmt <= 0) {
-      alert('Please enter a valid payment amount greater than zero.');
+      notify.warning('Enter a payment amount greater than zero.');
       return;
     }
 
     if (payAmt > selectedInvoiceForPayment.balance_due) {
-      alert('The payment amount cannot be greater than the remaining invoice balance. Record any extra amount as a separate customer advance.');
+      notify.warning('The payment cannot exceed the outstanding balance. Record any extra amount as a separate customer advance.');
       return;
     }
 
@@ -788,7 +789,7 @@ export const InvoiceCreate: React.FC = () => {
   const handleConfirmCancelInvoice = async () => {
     if (!invoiceToCancel) return;
     if (!cancellationReason.trim()) {
-      alert('Under Nepal IRD compliance rules, an official cancellation reason is required to issue a Credit Note.');
+      notify.warning('Enter a cancellation reason before issuing a credit note.');
       return;
     }
 
@@ -857,12 +858,12 @@ export const InvoiceCreate: React.FC = () => {
     try {
       const eligibility = await localDb.invoices.getDeleteEligibility(invoice.id);
       if (!eligibility.can_delete) {
-        alert(`Permanent deletion is not available for ${invoice.invoice_no}.\n\n${eligibility.reasons.join('\n')}\n\nAvailable action: ${eligibility.recommended_action === 'cancel_and_reverse' ? 'Cancel Invoice & Reverse Accounting' : 'Reverse payment / issue a refund first'}.`);
+        notify.warning(`${eligibility.reasons.join(' ')} Available action: ${eligibility.recommended_action === 'cancel_and_reverse' ? 'Cancel the invoice and reverse its accounting entry.' : 'Reverse the payment or issue a refund first.'}`, 'Invoice cannot be deleted');
         return;
       }
       setInvoiceToDelete(invoice);
     } catch (error) {
-      alert(error instanceof Error ? error.message : 'Could not check whether this invoice can be deleted.');
+      notify.error(error instanceof Error ? error.message : 'We could not verify whether this invoice can be deleted. Please try again.');
     }
   };
 
@@ -957,7 +958,7 @@ export const InvoiceCreate: React.FC = () => {
       pdf.save(`${activeDisplayInvoice.invoice_no}.pdf`);
     } catch (error) {
       console.error('PDF export failed:', error);
-      alert('Could not create the PDF. Please try again.');
+      notify.error('The PDF could not be created. Please try again.');
     } finally {
       exportHost.remove();
       setIsExportingPdf(false);

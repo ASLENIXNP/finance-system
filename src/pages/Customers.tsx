@@ -23,6 +23,7 @@ import {
 import ConfirmModal from '../components/ConfirmModal';
 import SlideToDelete from '../components/SlideToDelete';
 import { localDb } from '../lib/localDb';
+import { notify } from '../lib/notifications';
 import { getTodayBsDate } from '../lib/nepaliDate';
 
 interface Customer {
@@ -304,7 +305,7 @@ const Customers = () => {
         })();
       }
     } catch (error: any) {
-      alert(error.message || 'Error saving customer');
+      notify.error(error.message || 'The customer could not be saved. Please review the details and try again.');
       setIsSubmitting(false);
     }
   };
