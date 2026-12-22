@@ -26,12 +26,63 @@ const auth = async (req, res, next) => {
     const user = rows[0];
     if (!user || !user.is_active || user.access_revoked) return fail(res, 'Your account is not active', 403);
     req.user = user; next();
-  } catch { return fail(res, 'Your session is invalid or expired', 401); }
+  } catch (error) {
+    // Only JWT verification failures are authentication failures.  A database
+    // schema/connectivity failure must never be misreported as an expired
+    // session (which previously sent valid users on a needless re-login loop).
+    if (error?.name === 'TokenExpiredError') return fail(res, 'Your session has expired. Please sign in again.', 401);
+    if (error?.name === 'JsonWebTokenError' || error?.name === 'NotBeforeError') return fail(res, 'Your session is invalid. Please sign in again.', 401);
+    console.error('Session validation failed:', error);
+    return fail(res, 'Unable to validate your session. Please try again shortly.', 500);
+  }
 };
 const requireSuperAdmin = [auth, (req, res, next) => req.user.role === 'super_admin' ? next() : fail(res, 'Super Admin access is required', 403)];
 const publicProfile = ({ password_hash, ...profile }) => profile;
 const lastActiveSuperAdmin = async (id) => (await pool.query("SELECT count(*)::int AS count FROM profiles WHERE role = 'super_admin' AND is_active = true AND access_revoked = false AND id <> $1", [id])).rows[0].count === 0;
 const validTable = (table) => tables.has(table);
+const invoiceRelationships = async (client, invoice) => {
+  const [payments, credits, journals] = await Promise.all([
+    client.query('SELECT count(*)::int AS count FROM payments WHERE invoice_id = $1', [invoice.id]),
+    // Earlier clients created credit notes without invoice_id. Match their
+    // canonical CN-<invoice_no> reference too, so legacy cancellations can
+    // never become deletable merely because of the missing foreign key.
+    client.query('SELECT count(*)::int AS count FROM credit_notes WHERE invoice_id = $1 OR credit_note_no = $2', [invoice.id, `CN-${invoice.invoice_no}`]),
+    client.query(`SELECT j.id,j.entry_no,j.source,j.status,count(l.id)::int AS line_count,count(l.account_id)::int AS accounted_line_count,
+      coalesce(sum(l.debit),0)::numeric AS debit,coalesce(sum(l.credit),0)::numeric AS credit
+      FROM journal_entries j LEFT JOIN journal_entry_lines l ON l.entry_id=j.id
+      WHERE j.reference_no=$1 GROUP BY j.id`, [invoice.invoice_no]),
+  ]);
+  const journalRows = journals.rows;
+  const posted = journalRows.filter(row => row.status === 'Posted');
+  // A header with no accounting lines was produced by an earlier UI-only
+  // posting implementation. It is not a posted accounting entry and may be
+  // removed with an unposted/draft invoice.
+  const validPosted = posted.filter(row => row.line_count > 0 && row.accounted_line_count === row.line_count && Number(row.debit) === Number(row.credit) && Number(row.debit) > 0);
+  const invalidPosted = posted.filter(row => !validPosted.includes(row));
+  return {
+    paymentCount: payments.rows[0].count,
+    creditCount: credits.rows[0].count,
+    journalRows,
+    validPosted,
+    invalidPosted,
+    hasRecordedPayment: Number(invoice.amount_paid) > 0 || payments.rows[0].count > 0,
+  };
+};
+const validatePayrollAttendance = (row) => {
+  if (row.late_arrivals !== undefined && (!Number.isInteger(Number(row.late_arrivals)) || Number(row.late_arrivals) < 0)) {
+    throw new Error('Late arrivals must be a non-negative whole number');
+  }
+  const fields = ['total_working_days', 'present_days', 'absent_days'];
+  // Partial updates such as a payment-status change do not carry attendance.
+  if (!fields.every(field => row[field] !== undefined)) return;
+  const [workingDays, presentDays, absentDays] = fields.map(field => Number(row[field]));
+  if (!Number.isFinite(workingDays) || workingDays <= 0 || !Number.isFinite(presentDays) || presentDays < 0 || !Number.isFinite(absentDays) || absentDays < 0) {
+    throw new Error('Working, present, and absent days must be valid non-negative numbers');
+  }
+  if (presentDays > workingDays || presentDays + absentDays > workingDays) {
+    throw new Error('Present days plus absent days cannot exceed working days');
+  }
+};
 const where = (filters = {}, start = 1) => {
   const parts = [], values = []; let index = start;
   for (const [column, value] of Object.entries(filters)) {
@@ -102,6 +153,70 @@ app.post('/api/accounting/journal-vouchers', auth, async (req, res) => {
   } catch (e) { await client.query('ROLLBACK'); fail(res, e.code === '23505' ? 'A voucher with this reference already exists' : e, e.code === '23505' ? 409 : 400); } finally { client.release(); }
 });
 
+app.delete('/api/invoices/:id', auth, async (req, res) => {
+  const client = await pool.connect();
+  try {
+    if (!['super_admin', 'admin'].includes(req.user.role)) return fail(res, 'You are not authorized to permanently delete invoices', 403);
+    const invoice = (await client.query('SELECT id,invoice_no,status FROM invoices WHERE id = $1', [req.params.id])).rows[0];
+    if (!invoice) return fail(res, 'Invoice not found', 404);
+    const relations = await invoiceRelationships(client, invoice);
+    if (relations.hasRecordedPayment) return fail(res, 'Deletion is blocked because this invoice has recorded payment activity. Use the refund or payment-reversal workflow before cancelling it.', 409);
+    if (relations.creditCount) return fail(res, 'Deletion is blocked because this invoice has an issued credit note. Preserve the credit-note audit trail.', 409);
+    if (relations.validPosted.length) return fail(res, `Deletion is blocked because ${relations.validPosted.length} balanced posted accounting entr${relations.validPosted.length === 1 ? 'y exists' : 'ies exist'}. Cancel the invoice to create a reversal.`, 409);
+    await client.query('BEGIN');
+    // Draft/unposted entries and legacy empty journal headers have no posted
+    // financial effect. They are safe to remove with a deletable invoice.
+    if (relations.journalRows.length) await client.query('DELETE FROM journal_entries WHERE reference_no = $1', [invoice.invoice_no]);
+    await client.query('DELETE FROM invoices WHERE id = $1', [invoice.id]);
+    await client.query('INSERT INTO audit_logs (table_name,record_id,action,performed_by,details) VALUES ($1,$2,$3,$4,$5)', ['invoices', invoice.id, 'DELETE', req.user.email, { invoice_no: invoice.invoice_no, status: invoice.status }]);
+    await client.query('COMMIT'); res.status(204).end();
+  } catch (e) { await client.query('ROLLBACK'); fail(res, e, 500); } finally { client.release(); }
+});
+
+app.get('/api/invoices/:id/delete-eligibility', auth, async (req, res) => {
+  try {
+    const invoice = (await pool.query('SELECT id,invoice_no,status,amount_paid,balance_due FROM invoices WHERE id=$1', [req.params.id])).rows[0];
+    if (!invoice) return fail(res, 'Invoice not found', 404);
+    const relations = await invoiceRelationships(pool, invoice);
+    const reasons = [];
+    if (relations.hasRecordedPayment) reasons.push('Payment activity is recorded. Refund or reverse the payment before cancellation.');
+    if (relations.creditCount) reasons.push('An issued credit note is linked to this invoice.');
+    if (relations.validPosted.length) reasons.push(`${relations.validPosted.length} balanced posted accounting entr${relations.validPosted.length === 1 ? 'y is' : 'ies are'} linked to this invoice.`);
+    res.json({ can_delete: reasons.length === 0, reasons, payment_count: relations.paymentCount, credit_note_count: relations.creditCount, posted_journal_count: relations.validPosted.length, legacy_empty_journal_count: relations.invalidPosted.length, recommended_action: reasons.length ? (relations.hasRecordedPayment || relations.creditCount ? 'refund_or_reverse_payment' : 'cancel_and_reverse') : 'delete' });
+  } catch (e) { fail(res, e, 500); }
+});
+
+app.post('/api/invoices/:id/cancel', auth, async (req, res) => {
+  const client = await pool.connect();
+  try {
+    if (!['super_admin', 'admin'].includes(req.user.role)) return fail(res, 'You are not authorized to cancel invoices', 403);
+    const reason = String(req.body.reason || '').trim();
+    if (!reason) return fail(res, 'A cancellation reason is required', 400);
+    const invoice = (await client.query('SELECT * FROM invoices WHERE id=$1 FOR UPDATE', [req.params.id])).rows[0];
+    if (!invoice) return fail(res, 'Invoice not found', 404);
+    if (invoice.status === 'Cancelled') return fail(res, 'This invoice is already cancelled', 409);
+    const relations = await invoiceRelationships(client, invoice);
+    if (relations.hasRecordedPayment) return fail(res, 'This invoice has payment activity. Record a refund or payment reversal before cancellation.', 409);
+    if (relations.creditCount) return fail(res, 'This invoice already has an issued credit note.', 409);
+    const manualPosted = relations.validPosted.filter(row => row.source !== 'Invoice');
+    if (manualPosted.length) return fail(res, 'A manual posted journal references this invoice. Reverse that manual journal before cancellation.', 409);
+    await client.query('BEGIN');
+    for (const entry of relations.validPosted) {
+      const reversal = (await client.query(`INSERT INTO journal_entries (entry_no,entry_date,reference_no,description,total_debit,total_credit,is_balanced,status,source,created_by)
+        SELECT $1,CURRENT_DATE,reference_no,$2,total_credit,total_debit,true,'Posted','Invoice Reversal',$3 FROM journal_entries WHERE id=$4 RETURNING *`, [`RV-${entry.entry_no}`, `Reversal of ${entry.entry_no}: ${reason}`, req.user.email, entry.id])).rows[0];
+      const lines = (await client.query('SELECT account_id,description,debit,credit FROM journal_entry_lines WHERE entry_id=$1', [entry.id])).rows;
+      for (const line of lines) await client.query('INSERT INTO journal_entry_lines (entry_id,account_id,description,debit,credit) VALUES ($1,$2,$3,$4,$5)', [reversal.id, line.account_id, `Reversal: ${line.description || ''}`, line.credit, line.debit]);
+      await client.query("UPDATE journal_entries SET status='Reversed' WHERE id=$1", [entry.id]);
+    }
+    if (relations.invalidPosted.length) await client.query('DELETE FROM journal_entries WHERE reference_no=$1 AND status=$2', [invoice.invoice_no, 'Posted']);
+    const credit = (await client.query(`INSERT INTO credit_notes (credit_note_no,invoice_id,customer_id,date,reason,taxable_amount,tax_amount,total_amount,status)
+      VALUES ($1,$2,$3,CURRENT_DATE,$4,$5,$6,$7,'Issued') RETURNING *`, [`CN-${invoice.invoice_no}`, invoice.id, invoice.customer_id, reason, invoice.taxable_amount, invoice.total_tax, invoice.grand_total])).rows[0];
+    const updated = (await client.query("UPDATE invoices SET status='Cancelled', balance_due=0, cancellation_reason=$1 WHERE id=$2 RETURNING *", [reason, invoice.id])).rows[0];
+    await client.query('INSERT INTO audit_logs (table_name,record_id,action,performed_by,details) VALUES ($1,$2,$3,$4,$5)', ['invoices', invoice.id, 'CANCEL', req.user.email, { invoice_no: invoice.invoice_no, reason, credit_note_no: credit.credit_note_no }]);
+    await client.query('COMMIT'); res.json({ invoice: updated, credit_note: credit });
+  } catch (e) { await client.query('ROLLBACK'); fail(res, e, 500); } finally { client.release(); }
+});
+
 app.get('/api/admin/users', ...requireSuperAdmin, async (_req, res) => {
   try { res.json((await pool.query('SELECT id,email,full_name,role,is_active,access_revoked,created_at,updated_at FROM profiles ORDER BY created_at DESC')).rows); } catch (e) { fail(res, e, 500); }
 });
@@ -132,7 +247,10 @@ app.delete('/api/admin/users/:id', ...requireSuperAdmin, async (req, res) => {
   try { const target = (await pool.query('SELECT * FROM profiles WHERE id=$1', [req.params.id])).rows[0]; if (!target) return fail(res, 'User not found', 404); if (target.id === req.user.id) return fail(res, 'You cannot delete your own account', 400); if (target.role === 'super_admin' && await lastActiveSuperAdmin(target.id)) return fail(res, 'The last active Super Admin cannot be deleted', 400); await pool.query('DELETE FROM profiles WHERE id=$1', [target.id]); res.status(204).end(); } catch (e) { fail(res, e, 500); }
 });
 
-app.get('/api/data/:table', async (req, res) => {
+// All data access, including reads and mutations, uses the same verified
+// bearer session.  Authorization-sensitive deletes remain additionally role
+// checked below.
+app.get('/api/data/:table', auth, async (req, res) => {
   try {
     const { table } = req.params; if (!validTable(table) || table === 'profiles') return fail(res, 'Unknown table', 404);
     const filters = req.query.filters ? JSON.parse(req.query.filters) : {};
@@ -141,26 +259,32 @@ app.get('/api/data/:table', async (req, res) => {
     res.json(await enrich(table, (await pool.query(query, values)).rows));
   } catch (e) { fail(res, e, 500); }
 });
-app.post('/api/data/:table', async (req, res) => {
+app.post('/api/data/:table', auth, async (req, res) => {
   try {
     const { table } = req.params; if (!validTable(table) || table === 'profiles') return fail(res, 'Unknown table', 404);
     const rows = Array.isArray(req.body.rows) ? req.body.rows : [req.body.rows]; if (!rows.length) return res.json([]);
     const result = [];
-    for (const row of rows) { const keys = Object.keys(row); if (!keys.length) continue; const cols = keys.map(k => `"${k}"`).join(','); const params = keys.map((_, i) => `$${i + 1}`).join(','); result.push((await pool.query(`INSERT INTO "${table}" (${cols}) VALUES (${params}) RETURNING *`, keys.map(k => row[k]))).rows[0]); }
+    for (const row of rows) { if (table === 'payroll_records') validatePayrollAttendance(row); const keys = Object.keys(row); if (!keys.length) continue; const cols = keys.map(k => `"${k}"`).join(','); const params = keys.map((_, i) => `$${i + 1}`).join(','); result.push((await pool.query(`INSERT INTO "${table}" (${cols}) VALUES (${params}) RETURNING *`, keys.map(k => row[k]))).rows[0]); }
     res.json(await enrich(table, result));
   } catch (e) { fail(res, e, 500); }
 });
-app.patch('/api/data/:table', async (req, res) => {
+app.patch('/api/data/:table', auth, async (req, res) => {
   try {
     const { table } = req.params; if (!validTable(table) || table === 'profiles') return fail(res, 'Unknown table', 404);
-    const row = req.body.row || {}, filters = req.body.filters || {}; const keys = Object.keys(row); if (!keys.length) return res.json([]);
+    const row = req.body.row || {}, filters = req.body.filters || {}; if (table === 'payroll_records') validatePayrollAttendance(row); const keys = Object.keys(row); if (!keys.length) return res.json([]);
     const set = keys.map((k, i) => `"${k}" = $${i + 1}`).join(', '), clause = where(filters, keys.length + 1);
     res.json(await enrich(table, (await pool.query(`UPDATE "${table}" SET ${set}${clause.sql} RETURNING *`, [...keys.map(k => row[k]), ...clause.values])).rows));
   } catch (e) { fail(res, e, 500); }
 });
-app.delete('/api/data/:table', async (req, res) => {
+app.delete('/api/data/:table', auth, async (req, res) => {
   try {
     const { table } = req.params; if (!validTable(table) || table === 'profiles') return fail(res, 'Unknown table', 404);
+    if (!['super_admin', 'admin'].includes(req.user.role)) return fail(res, 'You are not authorized to permanently delete records', 403);
+    // Invoice deletion has its own guarded endpoint so it can check linked
+    // payments, credit notes, and journal entries before removing anything.
+    if (table === 'invoices') return fail(res, 'Use the invoice deletion workflow for this record.', 409);
+    // System settings and audit history are intentionally not user-deletable.
+    if (new Set(['company_settings', 'audit_logs']).has(table)) return fail(res, 'This system record cannot be permanently deleted.', 409);
     const clause = where(req.body.filters || {}); const values = [...clause.values]; let sql = clause.sql;
     if (req.body.or) {
       const parts = String(req.body.or).split(',').map(item => item.match(/^([a-z_][a-z0-9_]*)\.eq\.(.+)$/i)).filter(Boolean);
@@ -168,14 +292,16 @@ app.delete('/api/data/:table', async (req, res) => {
       const orSql = parts.map(match => { values.push(match[2]); return `"${match[1]}" = $${values.length}`; }).join(' OR ');
       sql += `${sql ? ' AND' : ' WHERE'} (${orSql})`;
     }
-    res.json((await pool.query(`DELETE FROM "${table}"${sql} RETURNING *`, values)).rows);
+    const deleted = (await pool.query(`DELETE FROM "${table}"${sql} RETURNING *`, values)).rows;
+    for (const record of deleted) await pool.query('INSERT INTO audit_logs (table_name,record_id,action,performed_by,details) VALUES ($1,$2,$3,$4,$5)', [table, String(record.id || ''), 'DELETE', req.user.email, { reference: record.customer_id || record.item_code || record.employee_code || null }]);
+    res.json(deleted);
   } catch (e) { fail(res, e, 500); }
 });
-app.post('/api/data/:table/upsert', async (req, res) => {
+app.post('/api/data/:table/upsert', auth, async (req, res) => {
   try {
     const { table } = req.params; const conflict = req.body.onConflict; if (!validTable(table) || table === 'profiles' || !/^[a-z_][a-z0-9_]*$/i.test(conflict || '')) return fail(res, 'Invalid upsert');
     const rows = req.body.rows || [], result = [];
-    for (const row of rows) { const keys = Object.keys(row); const cols = keys.map(k => `"${k}"`).join(','); const vals = keys.map((_, i) => `$${i + 1}`).join(','); const updates = keys.filter(k => k !== conflict).map(k => `"${k}" = EXCLUDED."${k}"`).join(','); result.push((await pool.query(`INSERT INTO "${table}" (${cols}) VALUES (${vals}) ON CONFLICT ("${conflict}") DO UPDATE SET ${updates} RETURNING *`, keys.map(k => row[k]))).rows[0]); }
+    for (const row of rows) { if (table === 'payroll_records') validatePayrollAttendance(row); const keys = Object.keys(row); const cols = keys.map(k => `"${k}"`).join(','); const vals = keys.map((_, i) => `$${i + 1}`).join(','); const updates = keys.filter(k => k !== conflict).map(k => `"${k}" = EXCLUDED."${k}"`).join(','); result.push((await pool.query(`INSERT INTO "${table}" (${cols}) VALUES (${vals}) ON CONFLICT ("${conflict}") DO UPDATE SET ${updates} RETURNING *`, keys.map(k => row[k]))).rows[0]); }
     res.json(await enrich(table, result));
   } catch (e) { fail(res, e, 500); }
 });

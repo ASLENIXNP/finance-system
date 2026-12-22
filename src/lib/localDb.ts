@@ -2,11 +2,60 @@ type Filter = Record<string, unknown>;
 type Response = { data: any; error: Error | null };
 const API = import.meta.env.VITE_API_URL || 'http://localhost:3001/api';
 
+type Session = { access_token?: string; user?: any; expires_at?: number };
+type Listener = (event: string, session: Session | null) => void;
+const listeners = new Set<Listener>();
+const SESSION_KEY = 'aslenix_local_session';
+
+const tokenExpiry = (token?: string) => {
+  try {
+    const payload = token?.split('.')[1];
+    if (!payload) return null;
+    const decoded = JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/')));
+    return typeof decoded.exp === 'number' ? decoded.exp : null;
+  } catch { return null; }
+};
+
+const clearSession = (event = 'SIGNED_OUT') => {
+  localStorage.removeItem(SESSION_KEY);
+  sessionStorage.removeItem(SESSION_KEY);
+  sessionStorage.removeItem('aslenix_user');
+  listeners.forEach(listener => listener(event, null));
+};
+
+const readSession = (store: Storage): Session | null => {
+  try {
+    const session = JSON.parse(store.getItem(SESSION_KEY) || 'null') as Session | null;
+    if (!session?.access_token || !session?.user) return null;
+    const expiresAt = session.expires_at ?? tokenExpiry(session.access_token);
+    if (!expiresAt || expiresAt <= Math.floor(Date.now() / 1000)) return null;
+    return { ...session, expires_at: expiresAt };
+  } catch { return null; }
+};
+
+// Prefer a valid persistent session, then the current-tab session.  This also
+// prevents an old malformed/expired value from shadowing a valid session.
+const getSession = (): Session | null => {
+  const persistent = readSession(localStorage);
+  const temporary = readSession(sessionStorage);
+  if (persistent || temporary) return persistent || temporary;
+  if (localStorage.getItem(SESSION_KEY) || sessionStorage.getItem(SESSION_KEY)) clearSession('TOKEN_EXPIRED');
+  return null;
+};
+
 async function request(path: string, init?: RequestInit): Promise<any> {
   const session = getSession(); const headers = new Headers(init?.headers);
   headers.set('Content-Type', 'application/json'); if (session?.access_token) headers.set('Authorization', `Bearer ${session.access_token}`);
   const response = await fetch(`${API}${path}`, { ...init, headers });
-  if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || `Database request failed (${response.status})`);
+  if (!response.ok) {
+    const message = (await response.json().catch(() => ({}))).error || `Database request failed (${response.status})`;
+    if (response.status === 401 && path !== '/auth/login') clearSession('TOKEN_EXPIRED');
+    throw new Error(message);
+  }
+  // A successful DELETE may deliberately return 204 without a response body.
+  // Calling response.json() in that case throws after the record has already
+  // been deleted, leaving the UI stuck on the confirmation dialog.
+  if (response.status === 204) return null;
   return response.json();
 }
 
@@ -41,14 +90,11 @@ class Query {
   }
 }
 
-type Listener = (event: string, session: any) => void;
-const listeners = new Set<Listener>();
-const getSession = () => { try { return JSON.parse(localStorage.getItem('aslenix_local_session') || sessionStorage.getItem('aslenix_local_session') || 'null'); } catch { return null; } };
 export const localDb = {
   from: (table: string) => new Query(table),
   auth: {
-    async signInWithPassword({ email, password, remember = false }: { email: string; password: string; remember?: boolean }) { try { const session = await request('/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }); (remember ? localStorage : sessionStorage).setItem('aslenix_local_session', JSON.stringify(session)); (remember ? sessionStorage : localStorage).removeItem('aslenix_local_session'); listeners.forEach(l => l('SIGNED_IN', session)); return { data: { session, user: session.user }, error: null }; } catch (error) { return { data: { session: null, user: null }, error: error as Error }; } },
-    async signOut() { localStorage.removeItem('aslenix_local_session'); sessionStorage.removeItem('aslenix_local_session'); listeners.forEach(l => l('SIGNED_OUT', null)); return { error: null }; },
+    async signInWithPassword({ email, password, remember = false }: { email: string; password: string; remember?: boolean }) { try { const response = await request('/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }); const session: Session = { ...response, expires_at: tokenExpiry(response.access_token) ?? undefined }; if (!session.expires_at) throw new Error('Authentication server returned an invalid session.'); (remember ? localStorage : sessionStorage).setItem(SESSION_KEY, JSON.stringify(session)); (remember ? sessionStorage : localStorage).removeItem(SESSION_KEY); listeners.forEach(l => l('SIGNED_IN', session)); return { data: { session, user: session.user }, error: null }; } catch (error) { return { data: { session: null, user: null }, error: error as Error }; } },
+    async signOut() { clearSession(); return { error: null }; },
     async getSession() { return { data: { session: getSession() } }; },
     onAuthStateChange(listener: Listener) { listeners.add(listener); return { data: { subscription: { unsubscribe: () => { listeners.delete(listener); } } } }; },
   },
@@ -60,5 +106,10 @@ export const localDb = {
   },
   accounting: {
     postJournalVoucher: (body: unknown) => request('/accounting/journal-vouchers', { method: 'POST', body: JSON.stringify(body) }),
+  },
+  invoices: {
+    deleteSafely: async (id: string) => { await request(`/invoices/${id}`, { method: 'DELETE' }); },
+    getDeleteEligibility: (id: string) => request(`/invoices/${id}/delete-eligibility`),
+    cancel: (id: string, reason: string) => request(`/invoices/${id}/cancel`, { method: 'POST', body: JSON.stringify({ reason }) }),
   },
 };

@@ -93,6 +93,7 @@ interface PayrollDatabaseRow {
   present_days: number | string;
   absent_days: number | string;
   half_days: number | string;
+  late_arrivals: number | string;
   effective_days: number | string;
   fixed_salary: number | string;
   per_day_rate: number | string;
@@ -124,9 +125,10 @@ export interface PayrollRecord {
   year: number;
   total_working_days: number; // Default 30, admin editable
   present_days: number;       // 1 full day each
-  half_days: number;          // 2 half-day entries count as 1 absent day
-  absent_days: number;        // Full absent days, excluding half-day equivalents
-  effective_days: number;     // present_days only; half days are not paid as worked days
+  half_days: number;          // Legacy compatibility only; new entries use late_arrivals.
+  late_arrivals: number;      // Every late arrival deducts 0.5 day.
+  absent_days: number;        // Full absence days derived from working vs present days.
+  effective_days: number;     // Working days less absence and late-arrival deductions.
   fixed_salary: number;       // Fixed Monthly Salary
   per_day_rate: number;       // fixed_salary / total_working_days
   attendance_salary: number;  // per_day_rate * effective_days
@@ -148,8 +150,8 @@ export interface PayrollRecord {
 /**
  * Exact Salary & Attendance Calculation Engine
  * 1. Working Days: Default 30, admin can adjust
- * 2. Effective Days = Present Days (half days are not counted as worked days)
- * 3. Absent Days = Total Working Days - Present Days - (Half Days × 0.5)
+ * 2. Late arrivals deduct 0.5 paid day each (two late arrivals = one day)
+ * 3. Effective Days = Working Days - Absent Days - Late Arrival Deduction
  * 4. Daily Rate = Fixed Salary ÷ Total Working Days
  * 5. Attendance Salary = Daily Rate × Effective Days
  * 6. Net Before TDS = Attendance Salary + Allowances - Other Deductions
@@ -160,22 +162,24 @@ export const calculatePayrollValues = (
   fixed_salary: number,
   workingDaysInput: number,
   presentInput: number,
-  halfDaysInput: number,
+  absentDaysInput: number,
+  lateArrivalsInput: number,
   bonusInput: number = 0,
   deductionsInput: number = 0,
   applyTds: boolean = true,
   tdsPercent: number = 1
 ) => {
   const total_working_days = Math.max(1, Number(workingDaysInput) || DEFAULT_WORKING_DAYS);
-  const present_days = Math.max(0, Number(presentInput) || 0);
-  const half_days = Math.max(0, Number(halfDaysInput) || 0);
-
-  // Half-day entries represent absence; they do not add paid worked days.
-  // Two half-day entries therefore make up one absent day.
-  const effective_days = present_days;
-
-  // Keep full absent days separate; half-day entries are shown in their own field.
-  const absent_days = Math.max(0, Number((total_working_days - present_days - (half_days * 0.5)).toFixed(2)));
+  const present_days = Math.min(total_working_days, Math.max(0, Number(presentInput) || 0));
+  // Present and absent days describe the same period, so their combined
+  // value cannot exceed that period's working days.
+  const absent_days = Math.min(
+    Math.max(0, total_working_days - present_days),
+    Math.max(0, Number(absentDaysInput) || 0)
+  );
+  const late_arrivals = Math.max(0, Math.floor(Number(lateArrivalsInput) || 0));
+  const late_deduction_days = late_arrivals / 2;
+  const effective_days = Math.max(0, Number((total_working_days - absent_days - late_deduction_days).toFixed(2)));
 
   // Daily Rate = Fixed Salary ÷ Total Working Days
   const per_day_rate = fixed_salary / total_working_days;
@@ -199,7 +203,10 @@ export const calculatePayrollValues = (
     fixed_salary: Number(fixed_salary) || 0,
     total_working_days,
     present_days,
-    half_days,
+    // Legacy compatibility only. New payroll records use late_arrivals.
+    half_days: 0,
+    late_arrivals,
+    late_deduction_days: Number(late_deduction_days.toFixed(2)),
     absent_days,
     effective_days: Number(effective_days.toFixed(2)),
     per_day_rate: Number(per_day_rate.toFixed(2)),
@@ -442,7 +449,8 @@ const Payroll = () => {
     year: currentPayrollPeriod.year,
     total_working_days: defaultWorkingDays,
     present_days: defaultWorkingDays,
-    half_days: 0,
+    absent_days: 0,
+    late_arrivals: 0,
     bonus_allowance: 0,
     deductions: 0,
     apply_tds: true,
@@ -567,6 +575,7 @@ const Payroll = () => {
     present_days: record.present_days,
     absent_days: record.absent_days,
     half_days: record.half_days,
+    late_arrivals: record.late_arrivals ?? record.half_days,
     effective_days: record.effective_days,
     fixed_salary: record.fixed_salary,
     per_day_rate: record.per_day_rate,
@@ -590,7 +599,8 @@ const Payroll = () => {
       Number(row.fixed_salary) || 0,
       Number(row.total_working_days) || DEFAULT_WORKING_DAYS,
       Number(row.present_days) || 0,
-      Number(row.half_days) || 0,
+      Number(row.absent_days) || 0,
+      Number(row.late_arrivals ?? row.half_days) || 0,
       Number(row.bonus_allowance) || 0,
       Number(row.deductions) || 0,
       Number(row.tds_rate) > 0,
@@ -644,7 +654,8 @@ const Payroll = () => {
                 Number(record.fixed_salary) || employee.fixed_salary,
                 Number(record.total_working_days) || DEFAULT_WORKING_DAYS,
                 Number(record.present_days) || 0,
-                Number(record.half_days) || 0,
+                Number(record.absent_days) || 0,
+                Number(record.late_arrivals ?? record.half_days) || 0,
                 Number(record.bonus_allowance) || 0,
                 Number(record.deductions) || 0,
                 tdsRate > 0,
@@ -929,7 +940,8 @@ const Payroll = () => {
         fixed_salary,
         salaryFormData.total_working_days,
         salaryFormData.present_days,
-        salaryFormData.half_days,
+        salaryFormData.absent_days,
+        salaryFormData.late_arrivals,
         salaryFormData.bonus_allowance,
         salaryFormData.deductions,
         salaryFormData.apply_tds,
@@ -948,7 +960,8 @@ const Payroll = () => {
         year: record.year,
         total_working_days: record.total_working_days,
         present_days: record.present_days,
-        half_days: record.half_days,
+        absent_days: record.absent_days,
+        late_arrivals: record.late_arrivals,
         bonus_allowance: record.bonus_allowance,
         deductions: record.deductions,
         apply_tds: record.tds_rate > 0,
@@ -973,7 +986,8 @@ const Payroll = () => {
           year: existing.year,
           total_working_days: existing.total_working_days,
           present_days: existing.present_days,
-          half_days: existing.half_days,
+          absent_days: existing.absent_days,
+          late_arrivals: existing.late_arrivals,
           bonus_allowance: existing.bonus_allowance,
           deductions: existing.deductions,
           apply_tds: existing.tds_rate > 0,
@@ -988,7 +1002,8 @@ const Payroll = () => {
           year: selectedYear,
           total_working_days: defaultWorkingDays,
           present_days: defaultWorkingDays,
-          half_days: 0,
+          absent_days: 0,
+          late_arrivals: 0,
           bonus_allowance: 0,
           deductions: 0,
           apply_tds: true,
@@ -1015,7 +1030,8 @@ const Payroll = () => {
         employee_id: newEmpId,
         total_working_days: existing.total_working_days,
         present_days: existing.present_days,
-        half_days: existing.half_days,
+        absent_days: existing.absent_days,
+        late_arrivals: existing.late_arrivals,
         bonus_allowance: existing.bonus_allowance,
         deductions: existing.deductions,
         apply_tds: existing.tds_rate > 0,
@@ -1029,7 +1045,8 @@ const Payroll = () => {
         employee_id: newEmpId,
         total_working_days: defaultWorkingDays,
         present_days: defaultWorkingDays,
-        half_days: 0,
+        absent_days: 0,
+        late_arrivals: 0,
         bonus_allowance: 0,
         deductions: 0,
         apply_tds: true,
@@ -1055,7 +1072,8 @@ const Payroll = () => {
         year: newYear,
         total_working_days: existing.total_working_days,
         present_days: existing.present_days,
-        half_days: existing.half_days,
+        absent_days: existing.absent_days,
+        late_arrivals: existing.late_arrivals,
         bonus_allowance: existing.bonus_allowance,
         deductions: existing.deductions,
         apply_tds: existing.tds_rate > 0,
@@ -1070,7 +1088,8 @@ const Payroll = () => {
         year: newYear,
         total_working_days: defaultWorkingDays,
         present_days: defaultWorkingDays,
-        half_days: 0,
+        absent_days: 0,
+        late_arrivals: 0,
         bonus_allowance: 0,
         deductions: 0,
         apply_tds: true,
@@ -1088,6 +1107,19 @@ const Payroll = () => {
     const selectedEmp = employees.find(e => e.id === salaryFormData.employee_id);
     if (!selectedEmp) {
       alert('Please select a valid employee.');
+      return;
+    }
+
+    const workingDays = Number(salaryFormData.total_working_days);
+    const presentDays = Number(salaryFormData.present_days);
+    const absentDays = Number(salaryFormData.absent_days);
+    const lateArrivals = Number(salaryFormData.late_arrivals);
+    if (!Number.isFinite(workingDays) || workingDays <= 0 || !Number.isFinite(presentDays) || presentDays < 0 || !Number.isFinite(absentDays) || absentDays < 0 || !Number.isInteger(lateArrivals) || lateArrivals < 0) {
+      alert('Enter valid non-negative attendance values. Late arrivals must be a whole number.');
+      return;
+    }
+    if (presentDays > workingDays || presentDays + absentDays > workingDays) {
+      alert('Present days plus absent days cannot exceed working days.');
       return;
     }
 
@@ -1116,6 +1148,7 @@ const Payroll = () => {
         total_working_days: calc.total_working_days,
         present_days: calc.present_days,
         half_days: calc.half_days,
+        late_arrivals: calc.late_arrivals,
         absent_days: calc.absent_days,
         effective_days: calc.effective_days,
         fixed_salary: calc.fixed_salary,
@@ -1164,6 +1197,7 @@ const Payroll = () => {
         total_working_days: calc.total_working_days,
         present_days: calc.present_days,
         half_days: calc.half_days,
+        late_arrivals: calc.late_arrivals,
         absent_days: calc.absent_days,
         effective_days: calc.effective_days,
         fixed_salary: calc.fixed_salary,
@@ -1280,7 +1314,8 @@ const Payroll = () => {
           updatedEmployee.fixed_salary,
           record.total_working_days,
           record.present_days,
-          record.half_days,
+          record.absent_days,
+          record.late_arrivals,
           record.bonus_allowance,
           record.deductions,
           record.tds_rate > 0,
@@ -1432,7 +1467,8 @@ const Payroll = () => {
         emp.fixed_salary,
         defaultWorkingDays,
         defaultWorkingDays, // 100% Present
-        0,                  // 0 Half days
+        0,                  // 0 absent days
+        0,                  // 0 late arrivals
         0,                  // 0 Allowances
         0,                  // 0 Deductions
         true,               // 1% TDS applied
@@ -1453,6 +1489,7 @@ const Payroll = () => {
         total_working_days: calc.total_working_days,
         present_days: calc.present_days,
         half_days: calc.half_days,
+        late_arrivals: calc.late_arrivals,
         absent_days: calc.absent_days,
         effective_days: calc.effective_days,
         fixed_salary: calc.fixed_salary,
@@ -1483,6 +1520,7 @@ const Payroll = () => {
       record.total_working_days,
       record.total_working_days,
       0,
+      0,
       record.bonus_allowance,
       record.deductions,
       record.tds_rate > 0,
@@ -1495,6 +1533,7 @@ const Payroll = () => {
           ...item,
           present_days: calc.present_days,
           half_days: calc.half_days,
+          late_arrivals: calc.late_arrivals,
           absent_days: calc.absent_days,
           effective_days: calc.effective_days,
           per_day_rate: calc.per_day_rate,
@@ -1690,7 +1729,7 @@ const Payroll = () => {
               <tr>
                 <th>Work Days</th>
                 <th>Present</th>
-                <th>Half</th>
+                <th>Late</th>
                 <th>Absent</th>
                 <th>Effective</th>
                 {showPayrollAmountColumns.dailyRate && <th>Rate</th>}
@@ -1711,7 +1750,7 @@ const Payroll = () => {
                   {showPayrollAmountColumns.fixedSalary && <td>{formatNPR(record.fixed_salary)}</td>}
                   <td>{record.total_working_days}</td>
                   <td>{record.present_days}</td>
-                  <td>{record.half_days}</td>
+                  <td>{record.late_arrivals}</td>
                   <td>{record.absent_days}</td>
                   <td>{record.effective_days} ({record.total_working_days > 0 ? ((record.effective_days / record.total_working_days) * 100).toFixed(0) : 0}%)</td>
                   {showPayrollAmountColumns.dailyRate && <td>{formatNPR(record.per_day_rate)}</td>}
@@ -1792,7 +1831,7 @@ const Payroll = () => {
             <h1 className="text-2xl font-bold text-primary">Employee Salary & Payroll</h1>
           </div>
           <p className="text-slate-500 text-sm mt-1 max-w-2xl">
-            Exact Attendance Calculation (Full, Half-Day, Absent), Allowances, 1% TDS, and Net Payout.
+            Attendance payroll with late-arrival deductions, allowances, 1% TDS, and net payout.
           </p>
         </div>
 
@@ -2055,7 +2094,7 @@ const Payroll = () => {
                     <th className="px-3 py-3.5 text-right whitespace-nowrap">Fixed Salary</th>
                     <th className="px-2 py-3.5 text-center whitespace-nowrap">Working Days</th>
                     <th className="px-2 py-3.5 text-center whitespace-nowrap">Present</th>
-                    <th className="px-2 py-3.5 text-center whitespace-nowrap">Half Day</th>
+                    <th className="px-2 py-3.5 text-center whitespace-nowrap">Late Arrivals</th>
                     <th className="px-2 py-3.5 text-center whitespace-nowrap">Absent</th>
                     <th className="px-2 py-3.5 text-center whitespace-nowrap">Effective Days</th>
                     <th className="px-3 py-3.5 text-right whitespace-nowrap">Daily Rate</th>
@@ -2209,11 +2248,11 @@ const Payroll = () => {
                             </span>
                           </td>
 
-                          {/* 5. Half Day */}
+                          {/* 5. Late arrivals */}
                           <td className="px-2 py-3.5 text-center">
-                            {record.half_days > 0 ? (
-                              <span className="inline-flex items-center justify-center px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200" title="Two half-day absences = 1 absent day">
-                                {record.half_days} <span className="text-[10px] ml-0.5 opacity-75">(0.5x)</span>
+                            {record.late_arrivals > 0 ? (
+                              <span className="inline-flex items-center justify-center px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200" title="Every two late arrivals deduct one absent day">
+                                {record.late_arrivals} <span className="text-[10px] ml-0.5 opacity-75">({record.late_arrivals / 2}d)</span>
                               </span>
                             ) : (
                               <span className="text-slate-300 text-xs">0</span>
@@ -3204,7 +3243,8 @@ const Payroll = () => {
                       setSalaryFormData({
                         ...salaryFormData,
                         present_days: salaryFormData.total_working_days,
-                        half_days: 0,
+                        absent_days: 0,
+                        late_arrivals: 0,
                       });
                     }}
                     className="text-xs font-medium text-accent hover:underline cursor-pointer"
@@ -3250,35 +3290,38 @@ const Payroll = () => {
                     <span className="text-[10px] text-emerald-600 mt-0.5 block">1.0 full day each</span>
                   </div>
 
-                  {/* Half Days */}
+                  {/* Late Arrivals */}
                   <div>
                     <label className="block text-[11px] font-semibold text-amber-700 mb-1">
-                      Half Days (0.5x)
+                      Late Arrivals
                     </label>
                     <input
                       type="number"
                       min="0"
                       max={salaryFormData.total_working_days * 2}
                       step="1"
-                      value={salaryFormData.half_days}
-                      onChange={(e) => setSalaryFormData({ ...salaryFormData, half_days: Number(e.target.value) })}
+                      value={salaryFormData.late_arrivals}
+                      onChange={(e) => setSalaryFormData({ ...salaryFormData, late_arrivals: Number(e.target.value) })}
                       className="w-full px-3 py-2 bg-white border border-amber-300 rounded-xl text-sm font-semibold text-amber-800 outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500"
                     />
-                    <span className="text-[10px] text-amber-600 mt-0.5 block">2 half-days = 1 absent day</span>
+                    <span className="text-[10px] text-amber-600 mt-0.5 block">Every 2 late arrivals = 1 absent day</span>
                   </div>
 
-                  {/* Absent Days (auto-computed) */}
+                  {/* Absent Days */}
                   <div>
                     <label className="block text-[11px] font-semibold text-red-700 mb-1">
                       Absent Days
                     </label>
                     <input
                       type="number"
-                      readOnly
-                      value={calculatedSalaryDetails.absent_days}
-                      className="w-full px-3 py-2 bg-slate-100 border border-red-200 rounded-xl text-sm font-semibold text-red-800 outline-none cursor-not-allowed"
+                      min="0"
+                      max={Math.max(0, salaryFormData.total_working_days - salaryFormData.present_days)}
+                      step="0.5"
+                      value={salaryFormData.absent_days}
+                      onChange={(e) => setSalaryFormData({ ...salaryFormData, absent_days: Number(e.target.value) })}
+                      className="w-full px-3 py-2 bg-white border border-red-200 rounded-xl text-sm font-semibold text-red-800 outline-none focus:ring-2 focus:ring-red-500/20 focus:border-red-500"
                     />
-                    <span className="text-[10px] text-red-500 mt-0.5 block">Excludes half-day absences</span>
+                    <span className="text-[10px] text-red-500 mt-0.5 block">Full absent days; must fit the attendance period</span>
                   </div>
                 </div>
 
@@ -3290,9 +3333,10 @@ const Payroll = () => {
                   <div className="flex items-center gap-3">
                     <span className="text-slate-600">Total absence deduction (days):</span>
                     <span className="font-bold text-red-600 text-sm">
-                      {(calculatedSalaryDetails.total_working_days - calculatedSalaryDetails.effective_days).toFixed(1)} Days
+                      {(calculatedSalaryDetails.absent_days + calculatedSalaryDetails.late_deduction_days).toFixed(1)} Days
                     </span>
                   </div>
+                  <span className="w-full text-[11px] font-medium text-amber-700">Late-arrival deduction: {calculatedSalaryDetails.late_deduction_days.toFixed(1)} day(s)</span>
                 </div>
               </div>
 
@@ -3365,7 +3409,7 @@ const Payroll = () => {
                   <div>
                     <span className="text-slate-500">Effective Days:</span>
                     <p className="text-sm font-bold text-emerald-700">{calculatedSalaryDetails.effective_days} Days</p>
-                    <span className="text-[10px] text-slate-500">{calculatedSalaryDetails.present_days} present; {calculatedSalaryDetails.half_days} half-day absences</span>
+                    <span className="text-[10px] text-slate-500">{calculatedSalaryDetails.present_days} present; {calculatedSalaryDetails.late_arrivals} late arrival(s)</span>
                   </div>
                   <div>
                     <span className="text-slate-500">Gross Attendance:</span>
@@ -4117,7 +4161,7 @@ const Payroll = () => {
                       <tr>
                         <th className="py-2 px-3">Total Working Days</th>
                         <th className="py-2 px-3 text-emerald-700">Present Days (1.0x)</th>
-                        <th className="py-2 px-3 text-amber-700">Half Days (0.5x)</th>
+                        <th className="py-2 px-3 text-amber-700">Late Arrivals</th>
                         <th className="py-2 px-3 text-red-700">Absent Days (0.0x)</th>
                         <th className="py-2 px-3 font-bold text-slate-900 bg-slate-200/60">Effective Paid Days</th>
                       </tr>
@@ -4126,7 +4170,7 @@ const Payroll = () => {
                       <tr>
                         <td className="py-2.5 px-3 font-semibold text-slate-800">{activePayslip.total_working_days} Days</td>
                         <td className="py-2.5 px-3 font-semibold text-emerald-700">{activePayslip.present_days} Days</td>
-                        <td className="py-2.5 px-3 font-semibold text-amber-700">{activePayslip.half_days} Days</td>
+                        <td className="py-2.5 px-3 font-semibold text-amber-700">{activePayslip.late_arrivals} ({activePayslip.late_arrivals / 2} Days)</td>
                         <td className="py-2.5 px-3 font-semibold text-red-700">{activePayslip.absent_days} Days</td>
                         <td className="py-2.5 px-3 font-extrabold text-slate-900 bg-slate-200/40 text-sm">
                           {activePayslip.effective_days} Days
@@ -4136,7 +4180,7 @@ const Payroll = () => {
                   </table>
                 </div>
                 <p className="text-[10px] text-slate-500 mt-1 italic">
-                  Note: Full absent days exclude half-days. Two half-days are shown separately and add one day to the attendance deduction; half-days are not paid working days.
+                  Note: Every two late arrivals add one absent day to the attendance deduction. Late arrivals are deducted once, in addition to full absent days.
                 </p>
               </div>
 

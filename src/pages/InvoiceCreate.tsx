@@ -3,7 +3,6 @@ import { useLocation } from 'react-router-dom';
 import { toPng } from 'html-to-image';
 import { jsPDF } from 'jspdf';
 import ConfirmModal from '../components/ConfirmModal';
-import SlideToDelete from '../components/SlideToDelete';
 import { 
   Plus, 
   Trash2, 
@@ -672,26 +671,14 @@ export const InvoiceCreate: React.FC = () => {
           details: { invoice_no: newInvoice.invoice_no, grand_total: newInvoice.grand_total },
         }]);
 
-        // Auto-create balanced Journal Voucher for double-entry ledger
-        const jvPayload = {
-          entry_no: `JV-INV-${newInvoice.invoice_no}`,
-          entry_date: adInvoiceDate,
-          entry_date_bs: invoiceDate,
-          reference_no: newInvoice.invoice_no,
-          description: `Sales Revenue recognized for Invoice ${newInvoice.invoice_no} (${customerInfo.name})`,
-          total_debit: newInvoice.grand_total,
-          total_credit: newInvoice.grand_total,
-          is_balanced: true,
-          status: 'Posted',
-          source: 'Invoice',
-          created_by: 'Super Admin',
-        };
-
-        if (!isUpdatingInvoice) await localDb.from('journal_entries').insert([jvPayload]);
+        // Issuing an invoice is not itself a journal post. Accounting posts
+        // must be created through the balanced journal-voucher workflow,
+        // which creates debit/credit lines and can later be reversed.
 
         if (additionalAdvance > 0) {
           await localDb.from('payments').insert([{
             payment_ref: `ADV-${Date.now().toString().slice(-6)}`,
+            invoice_id: dbInv.id,
             customer_id: selectedCustomerId || null,
             amount: additionalAdvance,
             payment_date: bsToAdDate(invoiceDate).toISOString().slice(0, 10),
@@ -773,6 +760,7 @@ export const InvoiceCreate: React.FC = () => {
       // Insert payment record
       await localDb.from('payments').insert([{
         payment_ref: paymentRef,
+        invoice_id: selectedInvoiceForPayment.id,
         customer_id: selectedInvoiceForPayment.customer_id || null,
         amount: payAmt,
         payment_date: bsToAdDate(paymentDateBs).toISOString().slice(0, 10),
@@ -836,37 +824,16 @@ export const InvoiceCreate: React.FC = () => {
     localStorage.setItem(LOCAL_STORAGE_INVOICES_KEY, JSON.stringify(updatedInvoices));
     localStorage.setItem(LOCAL_STORAGE_CREDIT_NOTES_KEY, JSON.stringify(updatedCreditNotes));
 
-    // Sync to localDb
     try {
-      await localDb
-        .from('invoices')
-        .update({
-          status: 'Cancelled',
-          cancellation_reason: cancellationReason.trim(),
-        })
-        .eq('invoice_no', invoiceToCancel.invoice_no);
-
-      await localDb.from('credit_notes').insert([{
-        credit_note_no: creditNoteNo,
-        customer_id: invoiceToCancel.customer_id || null,
-        date: new Date().toISOString().slice(0, 10),
-        date_bs: getTodayBsDate(),
-        reason: cancellationReason.trim(),
-        taxable_amount: invoiceToCancel.taxable_amount,
-        tax_amount: invoiceToCancel.total_tax,
-        total_amount: invoiceToCancel.grand_total,
-        status: 'Issued',
-      }]);
-
-      await localDb.from('audit_logs').insert([{
-        table_name: 'invoices',
-        record_id: invoiceToCancel.id,
-        action: 'CANCEL',
-        performed_by: 'Super Admin',
-        details: { invoice_no: invoiceToCancel.invoice_no, reason: cancellationReason.trim() },
-      }]);
+      await localDb.invoices.cancel(invoiceToCancel.id, cancellationReason.trim());
     } catch (e) {
-      console.warn('Cancel sync notice:', e);
+      // Revert the optimistic local update when the protected backend rejects
+      // cancellation (for example, when a payment needs a refund first).
+      setInvoices(invoices);
+      setCreditNotes(creditNotes);
+      localStorage.setItem(LOCAL_STORAGE_INVOICES_KEY, JSON.stringify(invoices));
+      localStorage.setItem(LOCAL_STORAGE_CREDIT_NOTES_KEY, JSON.stringify(creditNotes));
+      throw e;
     }
 
     setCancelModalOpen(false);
@@ -875,21 +842,27 @@ export const InvoiceCreate: React.FC = () => {
 
   const handlePermanentDeleteInvoice = async () => {
     if (!invoiceToDelete) return;
-
-    const remainingInvoices = invoices.filter((invoice) => invoice.id !== invoiceToDelete.id);
-    const remainingCreditNotes = creditNotes.filter((note) => note.invoice_no !== invoiceToDelete.invoice_no);
-    setInvoices(remainingInvoices);
-    setCreditNotes(remainingCreditNotes);
-    localStorage.setItem(LOCAL_STORAGE_INVOICES_KEY, JSON.stringify(remainingInvoices));
-    localStorage.setItem(LOCAL_STORAGE_CREDIT_NOTES_KEY, JSON.stringify(remainingCreditNotes));
-
     try {
-      await localDb.from('credit_notes').delete().eq('invoice_no', invoiceToDelete.invoice_no);
-      await localDb.from('invoices').delete().eq('invoice_no', invoiceToDelete.invoice_no);
-    } catch (error) {
-      console.warn('Invoice was removed locally but the database removal could not be completed:', error);
-    } finally {
+      await localDb.invoices.deleteSafely(invoiceToDelete.id);
+      const remainingInvoices = invoices.filter((invoice) => invoice.id !== invoiceToDelete.id);
+      setInvoices(remainingInvoices);
+      localStorage.setItem(LOCAL_STORAGE_INVOICES_KEY, JSON.stringify(remainingInvoices));
       setInvoiceToDelete(null);
+    } catch (error) {
+      throw new Error(error instanceof Error ? error.message : 'Invoice could not be deleted. Cancel or reverse it if financial history exists.');
+    }
+  };
+
+  const handleRequestDeleteInvoice = async (invoice: StoredInvoice) => {
+    try {
+      const eligibility = await localDb.invoices.getDeleteEligibility(invoice.id);
+      if (!eligibility.can_delete) {
+        alert(`Permanent deletion is not available for ${invoice.invoice_no}.\n\n${eligibility.reasons.join('\n')}\n\nAvailable action: ${eligibility.recommended_action === 'cancel_and_reverse' ? 'Cancel Invoice & Reverse Accounting' : 'Reverse payment / issue a refund first'}.`);
+        return;
+      }
+      setInvoiceToDelete(invoice);
+    } catch (error) {
+      alert(error instanceof Error ? error.message : 'Could not check whether this invoice can be deleted.');
     }
   };
 
@@ -1307,10 +1280,14 @@ export const InvoiceCreate: React.FC = () => {
                                 </button>
                               )}
 
-                              {/* Permanently remove cancelled duplicate / test invoices */}
-                              {isCancelled && (
-                                <SlideToDelete onDelete={() => setInvoiceToDelete(inv)} label="Slide to delete" />
-                              )}
+                              <button
+                                type="button"
+                                onClick={() => void handleRequestDeleteInvoice(inv)}
+                                className="p-1.5 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                                title="Delete permanently when no financial history exists"
+                              >
+                                <Trash2 size={15} />
+                              </button>
                             </div>
                           </td>
                         </tr>
@@ -2420,9 +2397,9 @@ export const InvoiceCreate: React.FC = () => {
         onClose={() => setInvoiceToDelete(null)}
         onConfirm={handlePermanentDeleteInvoice}
         title="Permanently Delete Invoice?"
-        message={`This permanently removes cancelled invoice ${invoiceToDelete?.invoice_no || ''} and its related credit note from this system. This action cannot be undone.`}
-        confirmText="Delete Permanently"
-        cancelText="Keep Invoice"
+        message={`Are you sure you want to permanently delete invoice ${invoiceToDelete?.invoice_no || ''}? This action cannot be undone. Invoices with payments, credit notes, or posted accounting entries must be cancelled or reversed instead.`}
+        confirmText="Confirm Delete"
+        cancelText="Cancel"
         isDanger
       />
 

@@ -14,8 +14,10 @@ import {
   UserPlus,
   KeyRound,
   Power,
+  Trash2,
 } from 'lucide-react';
 import { localDb } from '../lib/localDb';
+import ConfirmModal from '../components/ConfirmModal';
 
 interface UserItem {
   id: string;
@@ -55,6 +57,7 @@ const Users = () => {
   const [showAdd, setShowAdd] = useState(false);
   const [form, setForm] = useState({ full_name: '', email: '', password: '', role: 'viewer', is_active: true });
   const [notice, setNotice] = useState<string | null>(null);
+  const [userToDelete, setUserToDelete] = useState<UserItem | null>(null);
 
   const fetchUsers = useCallback(async () => {
     setLoading(true);
@@ -73,7 +76,7 @@ const Users = () => {
         revoked: profile.access_revoked,
       })));
     } catch (fetchError) {
-      console.error('Failed to load localDb profiles:', fetchError);
+      console.error('Failed to load user directory:', fetchError);
       setError(fetchError instanceof Error
         ? fetchError.message
         : 'Unable to load user profiles. Please try again.');
@@ -118,6 +121,11 @@ const Users = () => {
     try { await localDb.admin.updateUser(user.id, change); setNotice('User access updated.'); await fetchUsers(); }
     catch (e) { setError(e instanceof Error ? e.message : 'Unable to update user.'); }
   };
+  const deleteUser = async () => {
+    if (!userToDelete) return;
+    try { await localDb.admin.deleteUser(userToDelete.id); setNotice(`${userToDelete.name} was removed from the directory.`); await fetchUsers(); }
+    catch (e) { setError(e instanceof Error ? e.message : 'Unable to delete user.'); throw e; }
+  };
 
   const handleCopyId = async (id: string) => {
     try {
@@ -152,7 +160,7 @@ const Users = () => {
   };
 
   const metrics = [
-    { label: 'localDb Profiles', value: stats.total, tag: 'DIRECTORY', color: 'blue', icon: <UsersIcon size={20} /> },
+    { label: 'User Directory', value: stats.total, tag: 'DIRECTORY', color: 'blue', icon: <UsersIcon size={20} /> },
     { label: 'Administrators', value: stats.admins, tag: 'ADMIN ACCESS', color: 'purple', icon: <ShieldCheck size={20} /> },
     { label: 'Finance Staff', value: stats.financeStaff, tag: 'FINANCE ROLES', color: 'emerald', icon: <Briefcase size={20} /> },
     { label: 'Other Roles', value: stats.other, tag: 'OTHER ACCESS', color: 'orange', icon: <Shield size={20} /> },
@@ -170,7 +178,7 @@ const Users = () => {
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
           <h1 className="text-2xl font-bold text-primary tracking-tight">User Management</h1>
-          <p className="text-slate-500 text-sm mt-1">Profiles loaded from the shared localDb database.</p>
+          <p className="text-slate-500 text-sm mt-1">Manage authorized users stored in the ASLENIX Finance database.</p>
         </div>
         <div className="flex items-center gap-3 w-full sm:w-auto">
           <button type="button" onClick={() => setShowAdd(!showAdd)} className="flex items-center justify-center gap-2 px-4 py-2.5 btn-gradient rounded-xl font-bold text-sm cursor-pointer flex-1 sm:flex-none"><UserPlus size={16} /> Add User</button>
@@ -260,9 +268,9 @@ const Users = () => {
           <div role="alert" className="m-4 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">
             <AlertCircle size={17} className="mt-0.5 shrink-0" />
             <div>
-              <p className="font-semibold">Could not load localDb profiles</p>
+              <p className="font-semibold">Could not load user directory</p>
               <p>{error}</p>
-              <p className="mt-1 text-xs">Check that the profiles table exists and authenticated users have permission to read it.</p>
+              <p className="mt-1 text-xs">Verify that you are signed in as a Super Admin and the application API is running.</p>
             </div>
           </div>
         )}
@@ -282,7 +290,7 @@ const Users = () => {
               {loading ? (
                 <tr>
                   <td colSpan={5} className="px-6 py-14 text-center text-slate-500">
-                    <span className="inline-flex items-center gap-2"><RefreshCw size={16} className="animate-spin" /> Loading localDb profiles...</span>
+                    <span className="inline-flex items-center gap-2"><RefreshCw size={16} className="animate-spin" /> Loading user directory...</span>
                   </td>
                 </tr>
               ) : !error && filteredUsers.length === 0 ? (
@@ -293,10 +301,10 @@ const Users = () => {
                         <UsersIcon size={24} />
                       </div>
                       <p className="font-semibold text-slate-700 mt-1">
-                        {users.length === 0 ? 'No localDb profiles found' : 'No profiles match your search'}
+                        {users.length === 0 ? 'No users found' : 'No users match your search'}
                       </p>
                       <p className="text-xs text-slate-400 max-w-sm">
-                        {users.length === 0 ? 'Profiles will appear here after they are created in the database.' : 'Try a different search or role filter.'}
+                        {users.length === 0 ? 'Users will appear here after they are created in the database.' : 'Try a different search or role filter.'}
                       </p>
                     </div>
                   </td>
@@ -332,7 +340,7 @@ const Users = () => {
                     </td>
                     <td className="px-6 py-4"><span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-bold ${user.isActive && !user.revoked ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`}>{user.isActive && !user.revoked ? 'Active' : 'Revoked'}</span></td>
                     <td className="px-6 py-4 text-slate-500 text-xs">{user.createdAt ? new Date(user.createdAt).toLocaleString() : '—'}</td>
-                    <td className="px-6 py-4 text-right"><div className="inline-flex gap-2"><button type="button" onClick={() => { const password = window.prompt(`Set a new temporary password for ${user.name} (minimum 10 characters)`); if (password) void updateUser(user, { password }); }} className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-50" title="Reset password"><KeyRound size={14} /></button><button type="button" onClick={() => void updateUser(user, { is_active: !user.isActive, access_revoked: user.isActive })} className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-50" title={user.isActive ? 'Revoke access' : 'Reactivate access'}><Power size={14} /></button></div></td>
+                    <td className="px-6 py-4 text-right"><div className="inline-flex gap-2"><button type="button" onClick={() => { const password = window.prompt(`Set a new temporary password for ${user.name} (minimum 10 characters)`); if (password) void updateUser(user, { password }); }} className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-50" title="Reset password"><KeyRound size={14} /></button><button type="button" onClick={() => void updateUser(user, { is_active: !user.isActive, access_revoked: user.isActive })} className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-50" title={user.isActive ? 'Revoke access' : 'Reactivate access'}><Power size={14} /></button><button type="button" onClick={() => setUserToDelete(user)} className="rounded-lg border border-rose-200 p-2 text-rose-600 hover:bg-rose-50" title="Delete user"><Trash2 size={14} /></button></div></td>
                   </tr>
                 ))
               )}
@@ -340,6 +348,7 @@ const Users = () => {
           </table>
         </div>
       </div>
+      <ConfirmModal isOpen={Boolean(userToDelete)} onClose={() => setUserToDelete(null)} onConfirm={deleteUser} title="Remove user account" message={`Remove ${userToDelete?.name || 'this user'} from the user directory? This is only allowed when it will not remove the last active Super Admin.`} confirmText="Delete user" isDanger />
     </div>
   );
 };

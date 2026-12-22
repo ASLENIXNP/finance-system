@@ -350,23 +350,19 @@ const Customers = () => {
 
   const confirmDelete = async () => {
     if (!customerToDelete) return;
-    
     const target = customers.find(c => c.id === customerToDelete || c.customer_id === customerToDelete);
-    recordDeletedCustomerId(customerToDelete, target?.customer_id);
-
-    const updated = customers.filter(c => c.id !== customerToDelete && c.customer_id !== customerToDelete);
-    saveCustomers(updated);
-    setDeleteModalOpen(false);
-
     try {
-      await localDb
+      const { error } = await localDb
         .from('customers')
         .delete()
         .or(`id.eq.${customerToDelete},customer_id.eq.${target?.customer_id || customerToDelete}`);
+      if (error) throw error;
+      recordDeletedCustomerId(customerToDelete, target?.customer_id);
+      saveCustomers(customers.filter(c => c.id !== customerToDelete && c.customer_id !== customerToDelete));
+      setCustomerToDelete(null);
     } catch (error: any) {
       console.error('Error deleting customer from DB:', error);
-    } finally {
-      setCustomerToDelete(null);
+      throw new Error(error?.message || 'Customer could not be deleted. It may be referenced by financial records.');
     }
   };
 
@@ -651,15 +647,7 @@ const Customers = () => {
                         >
                           Reset Filters
                         </button>
-                      ) : (
-                        <button 
-                          onClick={() => { resetForm(); setIsModalOpen(true); }}
-                          className="btn-gradient mt-4 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5"
-                        >
-                          <Plus size={14} className="text-black" />
-                          <span>+ Add First Customer</span>
-                        </button>
-                      )}
+                      ) : null}
                     </div>
                   </td>
                 </tr>

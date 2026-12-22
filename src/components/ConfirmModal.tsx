@@ -4,7 +4,7 @@ import { AlertTriangle, X } from 'lucide-react';
 interface ConfirmModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onConfirm: () => void;
+  onConfirm: () => void | Promise<void>;
   title: string;
   message: string;
   confirmText?: string;
@@ -24,7 +24,30 @@ const ConfirmModal: React.FC<ConfirmModalProps> = ({
   hideCancel = false,
   isDanger = false,
 }) => {
+  const [submitting, setSubmitting] = React.useState(false);
+  const [errorMessage, setErrorMessage] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    if (isOpen) {
+      setSubmitting(false);
+      setErrorMessage(null);
+    }
+  }, [isOpen]);
+
   if (!isOpen) return null;
+
+  const handleConfirm = async () => {
+    setSubmitting(true);
+    setErrorMessage(null);
+    try {
+      await onConfirm();
+      onClose();
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : 'The delete action could not be completed. Please try again.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
@@ -58,6 +81,11 @@ const ConfirmModal: React.FC<ConfirmModalProps> = ({
         
         <div className="p-6">
           <p className="text-sm text-slate-600 leading-relaxed">{message}</p>
+          {errorMessage && (
+            <p role="alert" className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
+              {errorMessage}
+            </p>
+          )}
           
           <div className="flex justify-end gap-3 mt-7">
             {!hideCancel && (
@@ -71,17 +99,15 @@ const ConfirmModal: React.FC<ConfirmModalProps> = ({
             )}
             <button
               type="button"
-              onClick={() => {
-                onConfirm();
-                onClose();
-              }}
-              className={`px-6 py-2.5 font-bold text-xs rounded-2xl transition-all active:scale-98 cursor-pointer ${
+              onClick={() => void handleConfirm()}
+              disabled={submitting}
+              className={`px-6 py-2.5 font-bold text-xs rounded-2xl transition-all active:scale-98 cursor-pointer disabled:opacity-60 ${
                 isDanger 
                   ? 'bg-rose-600 hover:bg-rose-700 text-white shadow-xs' 
                   : 'btn-gradient'
               }`}
             >
-              <span>{confirmText}</span>
+              <span>{submitting ? 'Processing…' : confirmText}</span>
             </button>
           </div>
         </div>

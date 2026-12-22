@@ -97,11 +97,11 @@ const Layout = () => {
     });
 
     // Listen for auth changes
-    const { data: { subscription } } = localDb.auth.onAuthStateChange((_event, session) => {
+    const { data: { subscription } } = localDb.auth.onAuthStateChange((event, session) => {
       setHasCloudSession(Boolean(session?.user));
       if (session?.user) {
         setUserEmail(session.user.email || null);
-      } else navigate('/login');
+      } else navigate('/login', { replace: true, state: event === 'TOKEN_EXPIRED' ? { sessionExpired: true } : undefined });
     });
 
     return () => { subscription.unsubscribe(); };

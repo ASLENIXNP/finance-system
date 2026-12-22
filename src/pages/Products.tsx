@@ -312,23 +312,19 @@ const Products = () => {
 
   const confirmDelete = async () => {
     if (!productToDelete) return;
-    
     const target = products.find(p => p.id === productToDelete || p.item_code === productToDelete);
-    recordDeletedProductId(productToDelete, target?.item_code);
-
-    const updated = products.filter(p => p.id !== productToDelete && p.item_code !== productToDelete);
-    saveProducts(updated);
-    setDeleteModalOpen(false);
-
     try {
-      await localDb
+      const { error } = await localDb
         .from('products')
         .delete()
         .or(`id.eq.${productToDelete},item_code.eq.${target?.item_code || productToDelete}`);
+      if (error) throw error;
+      recordDeletedProductId(productToDelete, target?.item_code);
+      saveProducts(products.filter(p => p.id !== productToDelete && p.item_code !== productToDelete));
+      setProductToDelete(null);
     } catch (error: any) {
       console.error('Error deleting product from DB:', error);
-    } finally {
-      setProductToDelete(null);
+      throw new Error(error?.message || 'Offering could not be deleted. It may be referenced by invoice records.');
     }
   };
 
@@ -611,15 +607,7 @@ const Products = () => {
                         >
                           Reset Filters
                         </button>
-                      ) : (
-                        <button 
-                          onClick={() => { resetForm(); setIsModalOpen(true); }}
-                          className="btn-gradient mt-4 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5"
-                        >
-                          <Plus size={14} className="text-black" />
-                          <span>+ Add First Item</span>
-                        </button>
-                      )}
+                      ) : null}
                     </div>
                   </td>
                 </tr>
