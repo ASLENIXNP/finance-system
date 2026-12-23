@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import {
   Lock,
   Mail,
@@ -15,14 +15,15 @@ import { localDb } from '../lib/localDb';
 
 const Login = () => {
   const navigate = useNavigate();
-  const location = useLocation();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [capsLockActive, setCapsLockActive] = useState(false);
   const [rememberMe, setRememberMe] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(() => location.state?.sessionExpired ? 'Your session expired. Please sign in again.' : null);
+  // Login opens as a clean form.  An old navigation state must not leave a
+  // "session expired" message visible after the user has returned here.
+  const [error, setError] = useState<string | null>(null);
 
   const checkCapsLock = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (typeof e.getModifierState === 'function') {

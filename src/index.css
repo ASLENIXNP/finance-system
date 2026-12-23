@@ -1347,8 +1347,8 @@ button[type="submit"]:not(.btn-danger):not(.btn-secondary):not(.text-rose-600):n
 .vat-output::before { background: linear-gradient(90deg, #6366f1, #a855f7); }
 .vat-input { background: linear-gradient(145deg, #f8fffc, #f0fdf7) !important; border-color: #ccefdc !important; }
 .vat-input::before { background: linear-gradient(90deg, #059669, #34d399); }
-.vat-settlement { position: relative; overflow: hidden; background: linear-gradient(115deg, #111827 0%, #172554 70%, #312e81 100%) !important; border-color: #1e293b !important; box-shadow: 0 16px 27px rgba(30, 41, 59, .2); }
-.vat-settlement::after { content: ''; position: absolute; right: -25px; bottom: -85px; width: 220px; height: 220px; border: 28px solid rgba(165,180,252,.13); border-radius: 999px; }
+.vat-settlement { position: relative; overflow: hidden; background: linear-gradient(115deg, #f0fdf4 0%, #ecfdf5 64%, #eff6ff 100%) !important; border-color: #bbf7d0 !important; box-shadow: 0 12px 24px rgba(15, 118, 110, .09); }
+.vat-settlement::after { content: ''; position: absolute; right: -25px; bottom: -85px; width: 220px; height: 220px; border: 28px solid rgba(16,185,129,.10); border-radius: 999px; }
 .vat-settlement > * { position: relative; z-index: 1; }
 .report-table-header { background: linear-gradient(105deg, #fafcff, #f5f3ff) !important; }
 .report-table-card table { font-variant-numeric: tabular-nums; }
@@ -1361,7 +1361,7 @@ button[type="submit"]:not(.btn-danger):not(.btn-secondary):not(.text-rose-600):n
   .reports-workspace { padding: 0 !important; }
   .reports-hero { border: 0; box-shadow: none; padding: 0 0 10mm; background: white; }
   .report-statement, .report-table-card { box-shadow: none; }
-  .vat-settlement { background: #172554 !important; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  .vat-settlement { background: #f0fdf4 !important; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
 }
 
 .payroll-col-employee { width: 285px; }

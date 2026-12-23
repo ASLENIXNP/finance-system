@@ -30,9 +30,10 @@ const auth = async (req, res, next) => {
     const token = req.headers.authorization?.replace(/^Bearer\s+/i, '');
     if (!token) return fail(res, 'Authentication is required', 401);
     const claims = jwt.verify(token, jwtSecret);
-    const { rows } = await pool.query('SELECT id, email, full_name, role, is_active, access_revoked FROM profiles WHERE id = $1', [claims.sub]);
+    const { rows } = await pool.query('SELECT id, email, full_name, role, is_active, access_revoked, session_version FROM profiles WHERE id = $1', [claims.sub]);
     const user = rows[0];
     if (!user || !user.is_active || user.access_revoked) return fail(res, 'Your account is not active', 403);
+    if (claims.sessionVersion !== user.session_version) return fail(res, 'Your session is no longer valid. Please sign in again.', 401);
     req.user = user; next();
   } catch (error) {
     // Only JWT verification failures are authentication failures.  A database
@@ -133,12 +134,12 @@ app.get('/api/health', async (_req, res) => { try { await pool.query('SELECT 1')
 app.post('/api/auth/login', async (req, res) => {
   try {
     const { email, password } = req.body;
-    const { rows } = await pool.query('SELECT id, email, full_name, role, password_hash, is_active, access_revoked FROM profiles WHERE email = $1', [email?.trim().toLowerCase()]);
+    const { rows } = await pool.query('SELECT id, email, full_name, role, password_hash, is_active, access_revoked, session_version FROM profiles WHERE email = $1', [email?.trim().toLowerCase()]);
     const user = rows[0];
     if (!user || !(await bcrypt.compare(password || '', user.password_hash))) return fail(res, 'Invalid email or password', 401);
     if (!user.is_active || user.access_revoked) return fail(res, 'This account has been deactivated. Contact a Super Admin.', 403);
     const publicUser = { id: user.id, email: user.email, user_metadata: { full_name: user.full_name, role: user.role } };
-    res.json({ user: publicUser, access_token: jwt.sign({ sub: user.id }, jwtSecret, { expiresIn: '8h' }) });
+    res.json({ user: publicUser, access_token: jwt.sign({ sub: user.id, sessionVersion: user.session_version }, jwtSecret, { expiresIn: '8h' }) });
   } catch (e) { fail(res, e, 500); }
 });
 
@@ -246,8 +247,8 @@ app.patch('/api/admin/users/:id', ...requireSuperAdmin, async (req, res) => {
     if (target.role === 'super_admin' && (role && role !== 'super_admin' || is_active === false || access_revoked === true) && await lastActiveSuperAdmin(id)) return fail(res, 'The last active Super Admin cannot be changed, revoked, or deactivated', 400);
     if (role && !roles.has(role)) return fail(res, 'Invalid role');
     if (password !== undefined && (typeof password !== 'string' || password.length < 10)) return fail(res, 'Password must be at least 10 characters');
-    const values = [full_name?.trim() ?? target.full_name, email?.trim().toLowerCase() ?? target.email, role ?? target.role, is_active ?? target.is_active, access_revoked ?? target.access_revoked, password !== undefined ? await bcrypt.hash(password, 12) : target.password_hash, id];
-    const { rows } = await pool.query('UPDATE profiles SET full_name=$1,email=$2,role=$3,is_active=$4,access_revoked=$5,password_hash=$6,updated_at=NOW() WHERE id=$7 RETURNING id,email,full_name,role,is_active,access_revoked,created_at,updated_at', values);
+    const values = [full_name?.trim() ?? target.full_name, email?.trim().toLowerCase() ?? target.email, role ?? target.role, is_active ?? target.is_active, access_revoked ?? target.access_revoked, password !== undefined ? await bcrypt.hash(password, 12) : target.password_hash, password !== undefined ? target.session_version + 1 : target.session_version, id];
+    const { rows } = await pool.query('UPDATE profiles SET full_name=$1,email=$2,role=$3,is_active=$4,access_revoked=$5,password_hash=$6,session_version=$7,updated_at=NOW() WHERE id=$8 RETURNING id,email,full_name,role,is_active,access_revoked,created_at,updated_at', values);
     res.json(rows[0]);
   } catch (e) { fail(res, e.code === '23505' ? 'A user with this email already exists' : e, e.code === '23505' ? 409 : 500); }
 });
