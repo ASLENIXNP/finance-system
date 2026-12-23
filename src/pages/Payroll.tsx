@@ -47,6 +47,60 @@ import { notify } from '../lib/notifications';
 import { getStoredCompanySettings } from './CompanySettings';
 import { jsPDF } from 'jspdf';
 
+
+type PayrollNumberInputProps = Omit<
+  React.ComponentProps<'input'>,
+  'type' | 'value' | 'onChange'
+> & {
+  value: number;
+  onValueChange: (value: number) => void;
+  emptyAsZero?: boolean;
+};
+
+function PayrollNumberInput({
+  value,
+  onValueChange,
+  emptyAsZero = true,
+  onBlur,
+  ...props
+}: PayrollNumberInputProps) {
+  const [draft, setDraft] = useState<{
+    text: string;
+    numeric: number;
+  } | null>(null);
+
+  return (
+    <input
+      {...props}
+      type="number"
+      value={draft?.numeric === value ? draft.text : value}
+      onChange={(event) => {
+        const text = event.currentTarget.value.replace(/^0+(?=\d)/, '');
+
+        if (text === '') {
+          const numeric = emptyAsZero ? 0 : value;
+          setDraft({ text: '', numeric });
+
+          if (emptyAsZero) onValueChange(0);
+          return;
+        }
+
+        const numeric = Number(text);
+
+        if (Number.isFinite(numeric)) {
+          setDraft({ text, numeric });
+          onValueChange(numeric);
+        }
+      }}
+      onBlur={(event) => {
+        if (event.currentTarget.value !== '' || !emptyAsZero) {
+          setDraft(null);
+        }
+        onBlur?.(event);
+      }}
+    />
+  );
+}
 export interface Employee {
   id: string;
   employee_code: string;
@@ -2171,12 +2225,12 @@ const Payroll = () => {
 
               <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs shadow-sm">
                 <span className="text-slate-600 font-semibold">Working Days</span>
-                <input
-                  type="number"
+                <PayrollNumberInput
+                  emptyAsZero={false}
                   min="1"
                   max="31"
                   value={defaultWorkingDays}
-                  onChange={(e) => setDefaultWorkingDays(Number(e.target.value) || DEFAULT_WORKING_DAYS)}
+                  onValueChange={(value) => setDefaultWorkingDays(value || DEFAULT_WORKING_DAYS)}
                   className="w-12 bg-white border border-slate-300 text-center font-bold text-slate-900 rounded-lg py-1 outline-none focus:border-accent focus:ring-2 focus:ring-accent/10"
                 />
               </div>
@@ -3291,7 +3345,7 @@ const Payroll = () => {
               </button>
             </div>
 
-            <form onSubmit={handleSaveSalaryRecord} className="p-6 overflow-y-auto space-y-5 custom-scrollbar flex-1">
+            <form id="payroll-salary-record-form" onSubmit={handleSaveSalaryRecord} className="p-6 overflow-y-auto space-y-5 custom-scrollbar flex-1">
               {/* Employee Selection */}
               <div className="space-y-3">
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -3323,10 +3377,10 @@ const Payroll = () => {
                           <option key={m} value={m}>{m}</option>
                         ))}
                       </select>
-                      <input
-                        type="number"
+                      <PayrollNumberInput
+                        emptyAsZero={false}
                         value={salaryFormData.year}
-                        onChange={(e) => handlePeriodChangeInSalaryModal(salaryFormData.month, Number(e.target.value))}
+                        onValueChange={(value) => handlePeriodChangeInSalaryModal(salaryFormData.month, value)}
                         className="w-20 px-2 py-2 border border-slate-200 rounded-xl text-xs outline-none focus:ring-2 focus:ring-accent/20 focus:border-accent text-center font-bold"
                       />
                     </div>
@@ -3398,14 +3452,13 @@ const Payroll = () => {
                     <label className="block text-[11px] font-semibold text-slate-700 mb-1">
                       Working Days *
                     </label>
-                    <input
-                      type="number"
+                    <PayrollNumberInput
                       min="1"
                       max="31"
                       step="0.5"
                       required
                       value={salaryFormData.total_working_days}
-                      onChange={(e) => setSalaryFormData({ ...salaryFormData, total_working_days: Number(e.target.value) })}
+                      onValueChange={(value) => setSalaryFormData(prev => ({ ...prev, total_working_days: value }))}
                       className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm font-semibold text-slate-900 outline-none focus:ring-2 focus:ring-accent/20 focus:border-accent"
                     />
                     <span className="text-[10px] text-slate-400 mt-0.5 block">Default = {DEFAULT_WORKING_DAYS}</span>
@@ -3416,14 +3469,13 @@ const Payroll = () => {
                     <label className="block text-[11px] font-semibold text-emerald-700 mb-1">
                       Present Days *
                     </label>
-                    <input
-                      type="number"
+                    <PayrollNumberInput
                       min="0"
                       max={salaryFormData.total_working_days}
                       step="0.5"
                       required
                       value={salaryFormData.present_days}
-                      onChange={(e) => setSalaryFormData({ ...salaryFormData, present_days: Number(e.target.value) })}
+                      onValueChange={(value) => setSalaryFormData(prev => ({ ...prev, present_days: value }))}
                       className="w-full px-3 py-2 bg-white border border-emerald-300 rounded-xl text-sm font-semibold text-emerald-800 outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
                     />
                     <span className="text-[10px] text-emerald-600 mt-0.5 block">1.0 full day each</span>
@@ -3434,13 +3486,12 @@ const Payroll = () => {
                     <label className="block text-[11px] font-semibold text-amber-700 mb-1">
                       Late Arrivals
                     </label>
-                    <input
-                      type="number"
+                    <PayrollNumberInput
                       min="0"
                       max={salaryFormData.total_working_days * 2}
                       step="1"
                       value={salaryFormData.late_arrivals}
-                      onChange={(e) => setSalaryFormData({ ...salaryFormData, late_arrivals: Number(e.target.value) })}
+                      onValueChange={(value) => setSalaryFormData(prev => ({ ...prev, late_arrivals: value }))}
                       className="w-full px-3 py-2 bg-white border border-amber-300 rounded-xl text-sm font-semibold text-amber-800 outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500"
                     />
                     <span className="text-[10px] text-amber-600 mt-0.5 block">Every 2 late arrivals = 1 absent day</span>
@@ -3451,13 +3502,12 @@ const Payroll = () => {
                     <label className="block text-[11px] font-semibold text-red-700 mb-1">
                       Absent Days
                     </label>
-                    <input
-                      type="number"
+                    <PayrollNumberInput
                       min="0"
                       max={Math.max(0, salaryFormData.total_working_days - salaryFormData.present_days)}
                       step="0.5"
                       value={salaryFormData.absent_days}
-                      onChange={(e) => setSalaryFormData({ ...salaryFormData, absent_days: Number(e.target.value) })}
+                      onValueChange={(value) => setSalaryFormData(prev => ({ ...prev, absent_days: value }))}
                       className="w-full px-3 py-2 bg-white border border-red-200 rounded-xl text-sm font-semibold text-red-800 outline-none focus:ring-2 focus:ring-red-500/20 focus:border-red-500"
                     />
                     <span className="text-[10px] text-red-500 mt-0.5 block">Full absent days; must fit the attendance period</span>
@@ -3485,11 +3535,11 @@ const Payroll = () => {
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     Allowances & Bonuses (रु.)
                   </label>
-                  <input
-                    type="number"
+                  <PayrollNumberInput
+                    step="0.01"
                     min="0"
                     value={salaryFormData.bonus_allowance}
-                    onChange={(e) => setSalaryFormData({ ...salaryFormData, bonus_allowance: Number(e.target.value) })}
+                    onValueChange={(value) => setSalaryFormData(prev => ({ ...prev, bonus_allowance: value }))}
                     placeholder="Overtime, performance bonus..."
                     className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-accent/20 focus:border-accent"
                   />
@@ -3499,11 +3549,11 @@ const Payroll = () => {
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     Other Deductions (रु.)
                   </label>
-                  <input
-                    type="number"
+                  <PayrollNumberInput
+                    step="0.01"
                     min="0"
                     value={salaryFormData.deductions}
-                    onChange={(e) => setSalaryFormData({ ...salaryFormData, deductions: Number(e.target.value) })}
+                    onValueChange={(value) => setSalaryFormData(prev => ({ ...prev, deductions: value }))}
                     placeholder="Advance recovery, loan, fines..."
                     className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-accent/20 focus:border-accent"
                   />
@@ -3606,7 +3656,7 @@ const Payroll = () => {
                   Cancel
                 </button>
                 <button
-                  type="submit"
+                  type="submit" form="payroll-salary-record-form"
                   className="btn-gradient px-5 py-2 rounded-xl font-bold text-xs active:scale-[0.98] transition-all flex items-center gap-2 cursor-pointer"
                 >
                   <Banknote size={14} className="text-black" />
